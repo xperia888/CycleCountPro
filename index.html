@@ -18,7 +18,7 @@
   </script>
   <script>
     // Startup diagnostics: show any script error on screen (no console on PDAs / Apps Script).
-    window.CCP_BUILD = '2026-11-25.8';
+    window.CCP_BUILD = '2026-11-30.1';
     window.__ccpShowError = function (msg) {
       try {
         var box = document.getElementById('ccp-error-banner');
@@ -583,7 +583,7 @@
       </div>
     </div>
   </main>
-  <div class="text-center text-[10px] text-slate-400 py-1 no-print">CycleCount Pro build <span id="ccp-build-label">2026-11-25.8</span></div>
+  <div class="text-center text-[10px] text-slate-400 py-1 no-print">CycleCount Pro build <span id="ccp-build-label">2026-11-30.1</span></div>
 
   <!-- ======================================================================= -->
   <!-- COUNT TASK PICKER: assigned / open tasks, or create your own               -->
@@ -657,7 +657,7 @@
     <div class="bg-white dark:bg-slate-900 rounded-xl max-w-3xl w-full border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden max-h-[94vh] flex flex-col">
       <div class="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between shrink-0">
         <div>
-          <h3 class="text-base font-bold">Import Inventory</h3>
+          <h3 id="imp-title" class="text-base font-bold">Import Inventory</h3>
           <p id="imp-sub" class="text-xs text-slate-500">Any .XLS, .XLSX, .CSV or .JSON export. You match its columns in the next step.</p>
         </div>
         <button type="button" data-close-modal="import-modal" class="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800" aria-label="Close">
@@ -673,7 +673,7 @@
           <span class="text-xs text-slate-400 mt-1 text-center">.xls · .xlsx · .csv · .json. Any column names and order: you match them to the app's fields next.</span>
           <input id="file-upload-input" type="file" accept=".xls,.xlsx,.csv,.json" class="hidden" />
         </label>
-        <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+        <div id="imp-file-extras" class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
           <button id="download-template-xlsx-btn" type="button" class="px-3.5 py-2 rounded-lg text-xs font-bold bg-sky-50 hover:bg-sky-100 dark:bg-sky-950 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-800">
             Download .XLS Import Template
           </button>
@@ -970,6 +970,7 @@
           </div>
         </div>
         <div class="flex flex-wrap items-center gap-2">
+          <button id="open-compare-btn" type="button" class="px-3 py-1.5 rounded-lg text-xs font-bold bg-amber-500 hover:bg-amber-400 text-slate-950" title="Compare this count with another system's item-level inventory report">Compare with other system</button>
           <button id="export-xlsx-btn" type="button" class="px-3 py-1.5 rounded-lg text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white">Export .XLSX</button>
           <button id="export-csv-btn" type="button" class="px-3 py-1.5 rounded-lg text-xs font-bold bg-sky-600 hover:bg-sky-700 text-white">Export .CSV</button>
           <button id="print-report-btn" type="button" class="px-3 py-1.5 rounded-lg text-xs font-bold bg-slate-700 hover:bg-slate-800 text-white">Print</button>
@@ -993,6 +994,61 @@
             <thead id="report-thead" class="bg-slate-50 dark:bg-slate-850 border-b border-slate-200 dark:border-slate-800 text-[11px] font-bold uppercase text-slate-500"></thead>
             <tbody id="report-tbody" class="divide-y divide-slate-100 dark:divide-slate-800"></tbody>
             <tfoot id="report-tfoot" class="bg-slate-50 dark:bg-slate-850 border-t-2 border-slate-300 dark:border-slate-700 font-bold"></tfoot>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======================================================================= -->
+  <!-- COMPARE WITH ANOTHER SYSTEM'S ITEM-LEVEL INVENTORY REPORT                -->
+  <!-- ======================================================================= -->
+  <div id="compare-modal" class="fixed inset-0 z-50 hidden bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4">
+    <div class="bg-white dark:bg-slate-900 rounded-xl max-w-6xl w-full border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden max-h-[94vh] flex flex-col">
+      <div class="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 shrink-0">
+        <div>
+          <h3 class="text-base font-bold">Item comparison with other system</h3>
+          <p id="cmp-meta" class="text-xs font-mono text-slate-500 mt-0.5"></p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <button id="cmp-reload-btn" type="button" class="px-3 py-1.5 rounded-lg text-xs font-bold bg-slate-100 hover:bg-slate-200 dark:bg-slate-800">Load another file</button>
+          <button id="cmp-export-btn" type="button" class="px-3 py-1.5 rounded-lg text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white">Export .XLSX</button>
+          <button type="button" data-close-modal="compare-modal" class="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800" aria-label="Close">
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+          </button>
+        </div>
+      </div>
+      <div class="px-5 py-2.5 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs shrink-0">
+        <label id="cmp-wh-wrap" class="flex items-center gap-1.5 text-slate-500">This warehouse in the file
+          <select id="cmp-wh" class="px-1.5 py-1 rounded-lg bg-slate-50 dark:bg-slate-850 border border-slate-300 dark:border-slate-700 font-mono font-bold text-slate-800 dark:text-slate-100"></select>
+        </label>
+        <label id="cmp-cust-wrap" class="flex items-center gap-1.5 text-slate-500">Customer in the file
+          <select id="cmp-cust" class="px-1.5 py-1 rounded-lg bg-slate-50 dark:bg-slate-850 border border-slate-300 dark:border-slate-700 font-mono font-bold text-slate-800 dark:text-slate-100"></select>
+        </label>
+        <label class="flex items-center gap-1.5 text-slate-500">Match within ±
+          <input id="cmp-tol" type="number" min="0" value="0" class="w-16 px-1.5 py-1 rounded-lg bg-slate-50 dark:bg-slate-850 border border-slate-300 dark:border-slate-700" /> units
+        </label>
+      </div>
+      <div class="p-5 overflow-y-auto space-y-3">
+        <div id="cmp-warning" class="hidden text-xs font-semibold px-3 py-2 rounded-lg bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800"></div>
+        <div id="cmp-chips" class="flex flex-wrap gap-1.5 text-xs"></div>
+        <p class="text-[11px] text-slate-500">Expected = WMS on-hand + count adjustment (counted minus system on the counted pallets). Diff = Expected − other system on-hand.</p>
+        <div class="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800">
+          <table class="w-full text-left border-collapse text-xs">
+            <thead class="bg-slate-50 dark:bg-slate-850 text-[11px] font-bold uppercase text-slate-500">
+              <tr>
+                <th class="py-2 px-3">Item</th>
+                <th class="py-2 px-3 text-right">Other system</th>
+                <th class="py-2 px-3 text-right">WMS</th>
+                <th class="py-2 px-3 text-right">Counted pallets</th>
+                <th class="py-2 px-3 text-right">Count adj.</th>
+                <th class="py-2 px-3 text-right">Expected</th>
+                <th class="py-2 px-3 text-right">Diff</th>
+                <th class="py-2 px-3">Status</th>
+                <th class="py-2 px-3">Notes</th>
+              </tr>
+            </thead>
+            <tbody id="cmp-tbody" class="divide-y divide-slate-100 dark:divide-slate-800 font-mono"></tbody>
           </table>
         </div>
       </div>
@@ -2507,9 +2563,42 @@
     ];
     const IMPORT_MAPS_KEY = 'ccp_import_mappings_v1';
 
+    // Fields of another system's item-level inventory report (e.g. the Etekcity "Inventory Inquiry").
+    const COMPARE_FIELDS = [
+      { key: 'item', label: 'Item ID / SKU', canon: 'Item_ID', required: true,
+        aliases: ['item id', 'item_id', 'item', 'sku', 'product code', 'item no', 'item number', 'item code', 'part number'] },
+      { key: 'qty', label: 'On-hand qty', canon: 'On_Hand_Qty', required: true,
+        aliases: ['on hand qty', 'on_hand_qty', 'on hand', 'onhand', 'qty on hand', 'actual stock', 'quantity', 'qty', 'stock'] },
+      { key: 'wh', label: 'Warehouse', canon: 'Warehouse_ID', hint: 'to pick this warehouse',
+        aliases: ['warehouse id', 'warehouse_id', 'warehouse', 'wh', 'wh no', 'site', 'location id'] },
+      { key: 'custNo', label: 'Customer', canon: 'Customer_ID', hint: 'to pick this customer',
+        aliases: ['customer id', 'customer_id', 'customer', 'customer no', 'owner', 'owner no', 'client'] },
+      { key: 'alloc', label: 'Allocated qty', canon: 'Allocated_Qty',
+        aliases: ['allocated qty', 'allocated_qty', 'allocated', 'allocation', 'reserved'] },
+      { key: 'name', label: 'Description', canon: 'Description',
+        aliases: ['description', 'item description', 'item name', 'product name', 'desc'] },
+      { key: 'openOrder', label: 'Open order qty', canon: 'Open_Order_Qty',
+        aliases: ['open order qty', 'open_order_qty', 'open orders', 'open order'] },
+      { key: 'incoming', label: 'Incoming qty', canon: 'Incoming_Qty',
+        aliases: ['incoming qty', 'incoming_qty', 'incoming', 'in transit'] }
+    ];
+
     const ImportMapper = {
       file: null, workbook: null, sheetName: '', grid: [], headerRow: 0,
       columns: [], mapping: {}, picked: null, templateKey: '',
+      mode: 'inventory', // 'inventory': load pallets to count; 'compare': another system's report
+
+      fields() { return this.mode === 'compare' ? COMPARE_FIELDS : IMPORT_FIELDS; },
+      mapsKey() { return this.mode === 'compare' ? IMPORT_MAPS_KEY + '_compare' : IMPORT_MAPS_KEY; },
+      setMode(mode) {
+        this.mode = mode === 'compare' ? 'compare' : 'inventory';
+        const compare = this.mode === 'compare';
+        const t = document.getElementById('imp-title');
+        if (t) t.textContent = compare ? 'Compare with another system' : 'Import Inventory';
+        document.getElementById('imp-file-extras')?.classList.toggle('hidden', compare);
+        const btn = document.getElementById('imp-confirm-btn');
+        if (btn) btn.textContent = compare ? 'Compare' : 'Import';
+      },
 
       normHeader(h) {
         return String(h ?? '').toLowerCase().replace(/[_\-.#:/()]+/g, ' ').replace(/\s+/g, ' ').trim();
@@ -2520,7 +2609,9 @@
         document.getElementById('imp-step-file')?.classList.remove('hidden');
         document.getElementById('imp-step-map')?.classList.add('hidden');
         const sub = document.getElementById('imp-sub');
-        if (sub) sub.textContent = 'Any .XLS, .XLSX, .CSV or .JSON export. You match its columns in the next step.';
+        if (sub) sub.textContent = this.mode === 'compare'
+          ? 'Load the other system\'s item-level inventory report (.xls, .xlsx, .csv). You match its columns next.'
+          : 'Any .XLS, .XLSX, .CSV or .JSON export. You match its columns in the next step.';
       },
 
       async load(file) {
@@ -2555,7 +2646,7 @@
 
       // The header is the row (among the first 15) whose cells best match known field names.
       detectHeaderRow() {
-        const known = new Set(IMPORT_FIELDS.flatMap(f => f.aliases.map(a => this.normHeader(a))));
+        const known = new Set(this.fields().flatMap(f => f.aliases.map(a => this.normHeader(a))));
         let best = 0, bestScore = -1;
         this.grid.slice(0, 15).forEach((row, i) => {
           const cells = (row || []).filter(c => String(c).trim() !== '');
@@ -2590,7 +2681,7 @@
         const used = new Set();
         const norm = this.columns.map(c => this.normHeader(c.name));
         // 1) exact name matches, field by field in priority order
-        IMPORT_FIELDS.forEach(f => {
+        this.fields().forEach(f => {
           const aliases = f.aliases.map(a => this.normHeader(a));
           for (const a of aliases) {
             const i = norm.findIndex((n, idx) => n === a && !used.has(idx));
@@ -2598,7 +2689,7 @@
           }
         });
         // 2) whole-word partial matches for fields still open ("Pallet No." in "Pallet No. (LP)")
-        IMPORT_FIELDS.forEach(f => {
+        this.fields().forEach(f => {
           if (map[f.key] !== undefined) return;
           const aliases = f.aliases.map(a => this.normHeader(a)).filter(a => a.length >= 3);
           for (const a of aliases) {
@@ -2611,7 +2702,7 @@
       },
 
       savedMaps() {
-        try { return JSON.parse(localStorage.getItem(IMPORT_MAPS_KEY) || '{}') || {}; } catch (e) { return {}; }
+        try { return JSON.parse(localStorage.getItem(this.mapsKey()) || '{}') || {}; } catch (e) { return {}; }
       },
 
       applySavedOrAuto() {
@@ -2635,7 +2726,7 @@
         all[this.templateKey] = { headerRow: this.headerRow, mapping: this.mapping, savedAt: new Date().toISOString() };
         const keys = Object.keys(all);
         if (keys.length > 30) keys.sort((a, b) => String(all[a].savedAt).localeCompare(String(all[b].savedAt))).slice(0, keys.length - 30).forEach(k => delete all[k]);
-        try { localStorage.setItem(IMPORT_MAPS_KEY, JSON.stringify(all)); } catch (e) { /* storage full: skip */ }
+        try { localStorage.setItem(this.mapsKey(), JSON.stringify(all)); } catch (e) { /* storage full: skip */ }
       },
 
       assign(fieldKey, colIndex) {
@@ -2653,7 +2744,9 @@
         document.getElementById('imp-step-map')?.classList.remove('hidden');
         document.getElementById('imp-file-name').textContent = this.file?.name || '';
         const sub = document.getElementById('imp-sub');
-        if (sub) sub.textContent = 'Match your file\'s columns to the fields. Item ID and System qty are required.';
+        if (sub) sub.textContent = this.mode === 'compare'
+          ? 'Match the report\'s columns. Item ID and On-hand qty are required; Warehouse and Customer let you pick the right rows.'
+          : 'Match your file\'s columns to the fields. Item ID and System qty are required.';
         const sheetSel = document.getElementById('imp-sheet');
         const wrap = document.getElementById('imp-sheet-wrap');
         if (this.workbook && this.workbook.SheetNames.length > 1) {
@@ -2684,7 +2777,7 @@
         }).join('');
 
         const options = `<option value="">(not in file)</option>` + this.columns.map(c => `<option value="${c.index}">${escapeHtml(c.name)}</option>`).join('');
-        document.getElementById('imp-fields').innerHTML = IMPORT_FIELDS.map(f => {
+        document.getElementById('imp-fields').innerHTML = this.fields().map(f => {
           const idx = this.mapping[f.key];
           const has = idx !== undefined;
           const missing = f.required && !has;
@@ -2710,7 +2803,7 @@
       canonicalRows() {
         return this.dataRows().map(r => {
           const out = {};
-          IMPORT_FIELDS.forEach(f => {
+          this.fields().forEach(f => {
             const idx = this.mapping[f.key];
             if (idx !== undefined) out[f.canon] = r[idx] ?? '';
           });
@@ -2719,17 +2812,18 @@
       },
 
       validate() {
-        const missing = IMPORT_FIELDS.filter(f => f.required && this.mapping[f.key] === undefined).map(f => f.label);
+        const missing = this.fields().filter(f => f.required && this.mapping[f.key] === undefined).map(f => f.label);
         if (missing.length) return `Match ${missing.join(' and ')} to a column.`;
         const rows = this.canonicalRows();
         if (!rows.length) return 'No data rows under the header row.';
-        const qtyBad = rows.filter(r => String(r['Actual Stock']).trim() !== '' && toQty(r['Actual Stock']) === null).length;
+        const qtyCanon = this.fields().find(f => f.key === 'qty').canon;
+        const qtyBad = rows.filter(r => String(r[qtyCanon]).trim() !== '' && toQty(r[qtyCanon]) === null).length;
         if (qtyBad > rows.length / 2) return `The "System qty" column has mostly non-numbers. Check the match.`;
         return '';
       },
 
       renderPreview() {
-        const shown = IMPORT_FIELDS.filter(f => this.mapping[f.key] !== undefined);
+        const shown = this.fields().filter(f => this.mapping[f.key] !== undefined);
         const rows = this.canonicalRows();
         document.getElementById('imp-preview-head').innerHTML = `<tr>${shown.map(f => `<th class="text-left px-2 py-1 font-semibold whitespace-nowrap">${escapeHtml(f.label)}</th>`).join('')}</tr>`;
         document.getElementById('imp-preview-body').innerHTML = rows.slice(0, 5).map(r =>
@@ -2744,6 +2838,12 @@
       async confirm() {
         const err = this.validate();
         if (err) { document.getElementById('imp-error').textContent = err; return; }
+        if (this.mode === 'compare') {
+          this.remember();
+          closeModal('import-modal');
+          CompareService.load(this.canonicalRows(), this.file.name, this.mapping);
+          return;
+        }
         if (!(await confirmBackupBeforeNewData(`Importing ${this.file.name}`))) return;
         const items = normalizeRowsToItems(this.canonicalRows());
         if (!items.length) { showToast('No valid inventory rows found with this match.', 'warn'); return; }
@@ -2846,6 +2946,266 @@
           this.reset();
           showToast(`Could not read ${file.name}: ${err.message}`, 'error');
         }
+      }
+    };
+
+    // -------------------------------------------------------------------------
+    // COMPARE: this device's count (for the active warehouse and task) against
+    // another system's item-level report. Per item:
+    //   Expected = WMS on-hand + (counted - system) on counted pallets
+    //   Diff     = Expected - other system on-hand
+    // -------------------------------------------------------------------------
+    const COMPARE_CODES_KEY = 'ccp_compare_codes_v1';
+    const COMPARE_STATUS = {
+      BOTH_DIFFER:    { label: 'Both differ', order: 1, cls: 'bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-300',
+                        tip: 'Count changed the number and the systems already disagreed: investigate' },
+      PHYSICAL:       { label: 'Physical variance', order: 2, cls: 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300',
+                        tip: 'Both systems agreed; the count found missing or extra stock' },
+      SYSTEMS_DIFFER: { label: 'Systems differ', order: 3, cls: 'bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-300',
+                        tip: 'Count agrees with WMS; the other system is off (sync or interface)' },
+      ONLY_OTHER:     { label: 'Only in other system', order: 4, cls: 'bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-300',
+                        tip: 'Stock in the other system, none in the WMS pull or count' },
+      ONLY_WMS:       { label: 'Only in WMS', order: 5, cls: 'bg-violet-100 text-violet-700 dark:bg-violet-950 dark:text-violet-300',
+                        tip: 'In the WMS pull or count, not in the other system' },
+      IN_PROGRESS:    { label: 'Count in progress', order: 6, cls: 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300',
+                        tip: 'Not all pallets of this item are counted yet' },
+      MATCH:          { label: 'Match', order: 7, cls: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300',
+                        tip: 'Expected equals the other system (within tolerance)' }
+    };
+
+    const CompareService = {
+      rows: [], fileName: '', mapping: {}, filter: 'ISSUES', result: [],
+
+      norm(v) { return String(v ?? '').trim().toUpperCase(); },
+      codes() { try { return JSON.parse(localStorage.getItem(COMPARE_CODES_KEY) || '{}') || {}; } catch (e) { return {}; } },
+      saveCodes(c) { try { localStorage.setItem(COMPARE_CODES_KEY, JSON.stringify(c)); } catch (e) { /* ignore */ } },
+
+      ourCustomer() {
+        const t = getActiveTask();
+        if (t?.customerNo) return t.customerNo;
+        const counts = {};
+        state.items.forEach(i => { const c = this.norm(i.customerNo); if (c) counts[c] = (counts[c] || 0) + 1; });
+        return Object.entries(counts).sort((a, b) => b[1] - a[1])[0]?.[0] || '';
+      },
+
+      distinct(canon) {
+        const counts = {};
+        this.rows.forEach(r => { const v = String(r[canon] ?? '').trim(); if (v) counts[v] = (counts[v] || 0) + 1; });
+        return Object.entries(counts).sort((a, b) => b[1] - a[1]);
+      },
+
+      // Remembered pick, else the file code that matches our code without its prefix (ONUS-ONT -> ONT).
+      guessWarehouse(list) {
+        const ours = state.activeWarehouse;
+        const saved = this.codes().wh?.[ours];
+        if (saved && list.some(([v]) => v === saved)) return saved;
+        const short = this.norm(ours).replace(/^ONUS[-_ ]?/, '');
+        const exact = list.find(([v]) => this.norm(v) === short || this.norm(v) === this.norm(ours));
+        if (exact) return exact[0];
+        const part = list.find(([v]) => this.norm(v).includes(short) || short.includes(this.norm(v)));
+        return part ? part[0] : '';
+      },
+
+      guessCustomer(list) {
+        const ours = this.ourCustomer();
+        const saved = this.codes().cust?.[this.norm(ours)];
+        if (saved && list.some(([v]) => v === saved)) return saved;
+        const same = list.find(([v]) => this.norm(v) === this.norm(ours));
+        if (same) return same[0];
+        return list.length === 1 ? list[0][0] : '';
+      },
+
+      load(rows, fileName, mapping) {
+        this.rows = rows; this.fileName = fileName; this.mapping = mapping || {}; this.filter = 'ISSUES';
+        const fill = (selId, wrapId, canon, guess, allLabel) => {
+          const sel = document.getElementById(selId);
+          const has = rows.some(r => String(r[canon] ?? '').trim() !== '');
+          document.getElementById(wrapId).classList.toggle('hidden', !has);
+          if (!has) { sel.innerHTML = ''; return; }
+          const list = this.distinct(canon);
+          const pick = guess(list);
+          sel.innerHTML = `<option value="">${allLabel}</option>` + list.map(([v, n]) =>
+            `<option value="${escapeHtml(v)}" ${v === pick ? 'selected' : ''}>${escapeHtml(v)} (${n} rows)</option>`).join('');
+        };
+        fill('cmp-wh', 'cmp-wh-wrap', 'Warehouse_ID', l => this.guessWarehouse(l), '(choose)');
+        fill('cmp-cust', 'cmp-cust-wrap', 'Customer_ID', l => this.guessCustomer(l), '(all customers)');
+        this.render();
+        openModal('compare-modal');
+      },
+
+      compute() {
+        const n = v => this.norm(v);
+        const tol = Math.max(0, Number(document.getElementById('cmp-tol')?.value) || 0);
+        const whSel = document.getElementById('cmp-wh');
+        const custSel = document.getElementById('cmp-cust');
+        const whCode = whSel && !document.getElementById('cmp-wh-wrap').classList.contains('hidden') ? whSel.value : null;
+        const custCode = custSel && !document.getElementById('cmp-cust-wrap').classList.contains('hidden') ? custSel.value : '';
+
+        const other = new Map();
+        this.rows.forEach(r => {
+          if (whCode !== null && n(r.Warehouse_ID) !== n(whCode)) return;
+          if (custCode && n(r.Customer_ID) !== n(custCode)) return;
+          const k = n(r.Item_ID);
+          if (!k) return;
+          const o = other.get(k) || { qty: 0, alloc: 0, open: 0, incoming: 0, desc: '', hasAlloc: false };
+          o.qty += toQty(r.On_Hand_Qty) || 0;
+          if (r.Allocated_Qty !== undefined && String(r.Allocated_Qty).trim() !== '') { o.alloc += toQty(r.Allocated_Qty) || 0; o.hasAlloc = true; }
+          o.open += toQty(r.Open_Order_Qty) || 0;
+          o.incoming += toQty(r.Incoming_Qty) || 0;
+          if (!o.desc && r.Description && n(r.Description) !== k) o.desc = String(r.Description).trim();
+          other.set(k, o);
+        });
+
+        const cust = n(this.ourCustomer());
+        const ours = new Map();
+        state.items.forEach(i => {
+          if (i.draftBlind) return;
+          if (cust && i.customerNo && n(i.customerNo) !== cust) return;
+          const k = n(i.itemId);
+          if (!k) return;
+          const w = ours.get(k) || { wms: 0, booked: 0, pallets: 0, counted: 0, adj: 0, name: '' };
+          if (!i.isNoLp) { w.wms += Number(i.sysActualQty) || 0; w.booked += Number(i.sysAllocQty) || 0; w.pallets++; }
+          if (i.counted) {
+            if (!i.isNoLp) w.counted++;
+            w.adj += (Number(i.actualQty) || 0) - (i.isNoLp ? 0 : (Number(i.sysActualQty) || 0));
+          }
+          if (!w.name && i.itemName && n(i.itemName) !== k) w.name = i.itemName;
+          ours.set(k, w);
+        });
+
+        const keys = new Set([...other.keys(), ...ours.keys()]);
+        const out = [];
+        keys.forEach(k => {
+          const o = other.get(k), w = ours.get(k);
+          const otherQty = o ? o.qty : 0;
+          const expected = w ? w.wms + w.adj : 0;
+          const diff = expected - otherQty;
+          let status;
+          if (!w) status = otherQty === 0 ? null : 'ONLY_OTHER';
+          else if (!o) status = (w.wms === 0 && expected === 0) ? null : 'ONLY_WMS';
+          else if (w.pallets && w.counted < w.pallets) status = 'IN_PROGRESS';
+          else if (Math.abs(diff) <= tol) status = 'MATCH';
+          else if (w.adj === 0) status = 'SYSTEMS_DIFFER';
+          else if (Math.abs(w.wms - otherQty) <= tol) status = 'PHYSICAL';
+          else status = 'BOTH_DIFFER';
+          if (!status) return; // zero in both / nothing to compare
+
+          const notes = [];
+          if (o && diff !== 0) {
+            if (o.open && Math.abs(diff) === o.open) notes.push('Diff equals open orders');
+            if (o.incoming && Math.abs(diff) === o.incoming) notes.push('Diff equals incoming');
+          }
+          if (o && w && o.hasAlloc && o.alloc !== w.booked) notes.push(`Allocated: other ${o.alloc.toLocaleString()} vs WMS ${w.booked.toLocaleString()}`);
+          if (o && (o.open || o.incoming)) notes.push(`Open orders ${o.open.toLocaleString()} · incoming ${o.incoming.toLocaleString()}`);
+
+          out.push({
+            item: k, name: (w && w.name) || (o && o.desc) || '',
+            other: o ? otherQty : null, wms: w ? w.wms : null,
+            pallets: w ? w.pallets : 0, counted: w ? w.counted : 0, adj: w ? w.adj : 0,
+            expected: w ? expected : null, diff, status, notes: notes.join(' · ')
+          });
+        });
+        out.sort((a, b) => COMPARE_STATUS[a.status].order - COMPARE_STATUS[b.status].order || Math.abs(b.diff) - Math.abs(a.diff) || a.item.localeCompare(b.item));
+        return out;
+      },
+
+      render() {
+        const fmt = v => (v === null || v === undefined) ? '<span class="text-slate-300 dark:text-slate-600">—</span>' : Number(v).toLocaleString();
+        const sign = v => v > 0 ? `+${v.toLocaleString()}` : v.toLocaleString();
+        this.result = this.compute();
+        const r = this.result;
+        const counts = {};
+        r.forEach(x => { counts[x.status] = (counts[x.status] || 0) + 1; });
+        const issues = r.filter(x => x.status !== 'MATCH').length;
+
+        // remember the code choices for next time
+        const c = this.codes();
+        const wh = document.getElementById('cmp-wh')?.value;
+        const cu = document.getElementById('cmp-cust')?.value;
+        if (wh) { c.wh = c.wh || {}; c.wh[state.activeWarehouse] = wh; }
+        if (cu && this.ourCustomer()) { c.cust = c.cust || {}; c.cust[this.norm(this.ourCustomer())] = cu; }
+        this.saveCodes(c);
+
+        const lastCount = state.items.filter(i => i.counted && i.countedAt).map(i => i.countedAt).sort().pop();
+        document.getElementById('cmp-meta').textContent =
+          `${this.fileName} · ${state.activeWarehouse}${wh ? ' ⇄ ' + wh : ''} · customer ${this.ourCustomer() || '—'}${cu ? ' ⇄ ' + cu : ''}` +
+          ` · ${state.items.filter(i => !i.draftBlind && !i.isNoLp).length.toLocaleString()} pallets on this device` +
+          (lastCount ? ` · last count ${new Date(lastCount).toLocaleString()}` : '');
+
+        const warn = [];
+        if (!state.items.length) warn.push(`No pallets loaded for ${state.activeWarehouse} on this device. Pull or import this customer (and count) first.`);
+        if (!document.getElementById('cmp-wh-wrap').classList.contains('hidden') && !wh) warn.push(`Pick which warehouse in the file is ${state.activeWarehouse}.`);
+        const notCounted = r.filter(x => x.status === 'IN_PROGRESS').length;
+        if (notCounted) warn.push(`${notCounted} item(s) still have uncounted pallets: their result is provisional.`);
+        const w = document.getElementById('cmp-warning');
+        w.classList.toggle('hidden', !warn.length);
+        w.textContent = warn.join(' ');
+
+        const chip = (key, label, n) => `<button type="button" data-cmp-filter="${key}" class="px-2.5 py-1 rounded-lg font-bold border ${this.filter === key ? 'bg-slate-900 text-white border-slate-900 dark:bg-amber-500 dark:text-slate-950 dark:border-amber-500' : 'bg-white dark:bg-slate-850 border-slate-200 dark:border-slate-700'}">${label} <span class="opacity-70">${n}</span></button>`;
+        document.getElementById('cmp-chips').innerHTML =
+          chip('ISSUES', 'Needs review', issues) + chip('ALL', 'All', r.length) +
+          Object.entries(COMPARE_STATUS).filter(([k]) => counts[k]).map(([k, v]) => chip(k, v.label, counts[k])).join('');
+
+        const shown = r.filter(x => this.filter === 'ALL' || (this.filter === 'ISSUES' ? x.status !== 'MATCH' : x.status === this.filter));
+        document.getElementById('cmp-tbody').innerHTML = shown.map(x => {
+          const st = COMPARE_STATUS[x.status];
+          const diffCls = x.diff === 0 ? 'text-slate-400' : x.diff < 0 ? 'text-rose-600 dark:text-rose-400 font-bold' : 'text-emerald-600 dark:text-emerald-400 font-bold';
+          return `<tr class="hover:bg-slate-50 dark:hover:bg-slate-850/60">
+            <td class="py-2 px-3"><div class="font-bold">${escapeHtml(x.item)}</div><div class="font-sans text-[11px] text-slate-500 truncate max-w-[260px]">${escapeHtml(x.name)}</div></td>
+            <td class="py-2 px-3 text-right">${fmt(x.other)}</td>
+            <td class="py-2 px-3 text-right">${fmt(x.wms)}</td>
+            <td class="py-2 px-3 text-right">${x.pallets ? `${x.counted}/${x.pallets}` : fmt(null)}</td>
+            <td class="py-2 px-3 text-right">${x.adj ? sign(x.adj) : fmt(x.wms === null ? null : 0)}</td>
+            <td class="py-2 px-3 text-right">${fmt(x.expected)}</td>
+            <td class="py-2 px-3 text-right ${diffCls}">${sign(x.diff)}</td>
+            <td class="py-2 px-3"><span title="${escapeHtml(st.tip)}" class="font-sans inline-block px-2 py-0.5 rounded-full text-[10px] font-bold whitespace-nowrap ${st.cls}">${st.label}</span></td>
+            <td class="py-2 px-3 font-sans text-[11px] text-slate-500">${escapeHtml(x.notes)}</td>
+          </tr>`;
+        }).join('') || `<tr><td colspan="9" class="py-8 text-center text-slate-400 font-sans">${r.length ? 'Nothing in this filter.' : 'No items to compare.'}</td></tr>`;
+      },
+
+      exportXlsx() {
+        if (!this.result.length) { showToast('Nothing to export.', 'warn'); return; }
+        const rows = this.result.map(x => ({
+          'Item': x.item, 'Description': x.name,
+          'Other System On-hand': x.other ?? '', 'WMS On-hand': x.wms ?? '',
+          'Pallets': x.pallets, 'Pallets Counted': x.counted, 'Count Adjustment': x.adj,
+          'Expected (WMS + count adj.)': x.expected ?? '', 'Diff vs Other System': x.diff,
+          'Status': COMPARE_STATUS[x.status].label, 'Meaning': COMPARE_STATUS[x.status].tip, 'Notes': x.notes
+        }));
+        const info = [
+          { Field: 'Other system report', Value: this.fileName },
+          { Field: 'Warehouse', Value: `${state.activeWarehouse} = ${document.getElementById('cmp-wh')?.value || '(all rows)'}` },
+          { Field: 'Customer', Value: `${this.ourCustomer() || '—'} = ${document.getElementById('cmp-cust')?.value || '(all rows)'}` },
+          { Field: 'Task', Value: getActiveTask()?.taskId || '' },
+          { Field: 'Tolerance (units)', Value: Number(document.getElementById('cmp-tol')?.value) || 0 },
+          { Field: 'Exported', Value: localStamp(new Date().toISOString()) },
+          { Field: 'Formula', Value: 'Expected = WMS on-hand + (counted - system) on counted pallets; Diff = Expected - other system on-hand' }
+        ];
+        const wb = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), 'Comparison');
+        XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(info), 'About');
+        const day = localStamp(new Date().toISOString()).slice(0, 10);
+        XLSX.writeFile(wb, `ItemComparison_${state.activeWarehouse}_${this.ourCustomer() || 'all'}_${day}.xlsx`);
+      },
+
+      bind() {
+        ['cmp-wh', 'cmp-cust'].forEach(id => document.getElementById(id)?.addEventListener('change', () => this.render()));
+        document.getElementById('cmp-tol')?.addEventListener('input', () => this.render());
+        document.getElementById('cmp-chips')?.addEventListener('click', e => {
+          const b = e.target.closest('[data-cmp-filter]');
+          if (b) { this.filter = b.getAttribute('data-cmp-filter'); this.render(); }
+        });
+        document.getElementById('cmp-export-btn')?.addEventListener('click', () => this.exportXlsx());
+        document.getElementById('cmp-reload-btn')?.addEventListener('click', () => this.open());
+        document.getElementById('open-compare-btn')?.addEventListener('click', () => { closeModal('report-modal'); this.open(); });
+      },
+
+      open() {
+        closeModal('compare-modal');
+        ImportMapper.setMode('compare');
+        ImportMapper.reset();
+        openModal('import-modal');
       }
     };
 
@@ -3642,6 +4002,7 @@
 
       // Top Toolbar Buttons
       document.getElementById('open-import-btn')?.addEventListener('click', () => {
+        ImportMapper.setMode('inventory');
         ImportMapper.reset();
         openModal('import-modal');
       });
@@ -4289,6 +4650,7 @@
 
       // Import: file pick / drop, then drag-and-match columns
       ImportMapper.bind();
+      CompareService.bind();
 
       document.getElementById('download-template-xlsx-btn')?.addEventListener('click', () => {
         const wb = XLSX.utils.book_new();
