@@ -173,7 +173,8 @@
   <!-- Assign task -->
   <div id="assign" class="overlay hidden">
     <form id="assign-form" class="card stack" autocomplete="off">
-      <h3>Assign a count task</h3>
+      <h3>Add a count task to the pool</h3>
+      <div class="small muted">New tasks go to the pool. Any counter signed in to the app can pick one.</div>
       <select id="as-wh">
         <option value="ONUS-ONT">ONUS-ONT</option>
         <option value="ONUS-Chino">ONUS-Chino</option>
@@ -181,7 +182,6 @@
       <input id="as-customer" type="text" placeholder="Customer No. (e.g. ONUS-001)" class="mono" />
       <input id="as-name" type="text" placeholder="Customer name (optional)" />
       <input id="as-locations" type="text" placeholder="Locations (optional, comma separated)" class="mono" />
-      <input id="as-counter" type="text" placeholder="Assign to: counter's WMS username (blank = anyone)" />
       <input id="as-notes" type="text" placeholder="Notes (optional)" />
       <div id="assign-msg" class="msg hidden"></div>
       <div class="toolbar" style="justify-content:flex-end">
@@ -235,7 +235,7 @@
       <button id="refresh-btn" class="ghost" type="button">Refresh</button>
       <button id="archive-btn" class="ghost" type="button" title="Move counts and closed tasks older than 90 days to the archive spreadsheet">Archive…</button>
       <button id="lock-btn" class="ghost" type="button" title="Forget the access code on this device">Lock</button>
-      <button id="assign-btn" class="primary" type="button">+ Assign task</button>
+      <button id="assign-btn" class="primary" type="button">+ Add task</button>
     </div>
 
     <div class="grid2">
@@ -606,7 +606,7 @@
           '<div><div class="title"><span class="mono">' + esc(t.customerNo) + '</span> <span class="muted" style="font-weight:600">' + esc(t.customerName) + '</span></div>' +
             '<div class="small muted">' + esc(t.warehouseId) + ' · ' + esc(t.taskId) + (t.locations ? ' · ' + esc(t.locations) : '') + '</div>' +
             '<div class="small" style="margin-top:4px">' + statusBadge(t) + ' <span class="muted">' +
-              (t.assignedTo ? 'Assigned to <b>' + esc(t.assignedTo) + '</b>' : 'Unassigned') +
+              (t.assignedTo ? 'Picked by <b>' + esc(t.assignedTo) + '</b>' : (open ? '<b>In pool</b>, waiting for a counter' : 'Not picked')) +
               (t.counters && t.counters.length ? ' · counted by ' + esc(t.counters.join(', ')) : '') +
               ' · ' + esc(t.source || '') + '</span></div></div>' +
           '<div><div class="bar"><div style="width:' + pct + '%"></div></div>' +
@@ -622,7 +622,7 @@
                   : '<button class="tiny" data-act="Open" data-id="' + esc(t.taskId) + '">Reopen</button>') +
           '</div>' +
           '<div class="reassign-row hidden" data-row="' + esc(t.taskId) + '" style="grid-column:1/-1">' +
-            '<div class="toolbar"><input type="text" placeholder="Counter WMS username (blank = anyone)" value="' + esc(t.assignedTo) + '" />' +
+            '<div class="toolbar"><input type="text" placeholder="Counter WMS username (blank = back to pool)" value="' + esc(t.assignedTo) + '" />' +
             '<button class="tiny primary" data-act="save-assign" data-id="' + esc(t.taskId) + '">Save</button></div></div>' +
         '</div>';
       }).join('');
@@ -768,7 +768,7 @@
       server('monitorCreateTask', {
         code: mon.code, warehouseId: $('as-wh').value, customerNo: customerNo,
         customerName: $('as-name').value.trim(), locations: $('as-locations').value.trim(),
-        assignedTo: $('as-counter').value.trim(), notes: $('as-notes').value.trim()
+        notes: $('as-notes').value.trim()
       }).then(function (res) {
         if (!res || !res.ok) {
           if (res && res.authError) { $('assign').classList.add('hidden'); store(CODE_KEY, null); mon.code = ''; showGate(res.error); return; }
@@ -777,9 +777,8 @@
         }
         if (!res.task) { msg.className = 'msg err'; msg.textContent = OUTDATED_MSG; return; }
         msg.className = 'msg ok';
-        msg.textContent = 'Task ' + res.task.taskId + ' created for ' + customerNo +
-          (res.task.assignedTo ? ' and assigned to ' + res.task.assignedTo : ' (any counter can pick it)') + '.';
-        ['as-customer', 'as-name', 'as-locations', 'as-counter', 'as-notes'].forEach(function (id) { $(id).value = ''; });
+        msg.textContent = 'Task ' + res.task.taskId + ' for ' + customerNo + ' is in the pool. Any counter can pick it.';
+        ['as-customer', 'as-name', 'as-locations', 'as-notes'].forEach(function (id) { $(id).value = ''; });
         refresh();
       }).catch(function (err) {
         msg.className = 'msg err'; msg.textContent = err.message;

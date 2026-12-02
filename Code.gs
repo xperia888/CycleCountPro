@@ -36,7 +36,9 @@ TASK_HEADERS.forEach(function(h, i) { TCOL[h] = i; });
 
 var EXPECTED_HEADERS = [
   'Task ID', 'Warehouse ID', 'Pallet LP', 'Item ID', 'Item Description', 'Sys Location',
-  'Sys Actual', 'Customer No', 'Uploaded At'
+  'Sys Actual', 'Customer No', 'Uploaded At',
+  // Added for the task pool: whoever picks a task gets its full pallet list.
+  'Sys Allocated', 'Sys Available', 'Customer Name', 'Inbound No', 'PO No'
 ];
 
 var OPEN_STATUSES = ['Open', 'In Progress'];
@@ -49,7 +51,7 @@ var TASK_TIME_COLS = ['Created At', 'Started At', 'Completed At'];
 
 // Bumped when the JSON API changes. Clients check it (GET ?health=1) before sending
 // actions, so an outdated deployment is reported instead of misreading requests.
-var API_VERSION = 3;
+var API_VERSION = 4;
 
 // ---------------------------------------------------------------------------
 // Web app entry points
@@ -76,6 +78,8 @@ var POST_ACTIONS = {
   listTasks: function(p) { return listTasks(p); },
   createTask: function(p) { return createTask(p); },
   startTask: function(p) { return startTask(p); },
+  claimTask: function(p) { return claimTask(p); },
+  releaseTask: function(p) { return releaseTask(p); },
   completeTask: function(p) { return completeTask(p); },
   getMonitorData: function(p) { return getMonitorData(p); },
   monitorCreateTask: function(p) { return monitorCreateTask(p); },
@@ -198,28 +202,125 @@ function listTasks(params) {
   }
 }
 
-// Counter creates their own task (assigned to themselves, In Progress).
+// Counter creates a task. It goes to the pool (unassigned, Open): anyone signed in
+// can pick it. Pallets imported for it (params.items) are stored with the task, so
+// whoever picks it gets them.
 function createTask(params) {
   params = params || {};
   return withLock_(function() {
     if (!params.warehouseId) throw new Error('Warehouse is required.');
     if (!params.customerNo) throw new Error('Customer number is required.');
     var counter = String(params.counter || '').trim();
-    var task = addTask_(getSpreadsheet_(), {
+    var ss = getSpreadsheet_();
+    var task = addTask_(ss, {
       warehouseId: params.warehouseId,
       customerNo: params.customerNo,
       customerName: params.customerName,
       locations: params.locations,
-      assignedTo: counter,
-      status: 'In Progress',
+      assignedTo: '',
+      status: 'Open',
       source: 'Counter',
       createdBy: counter || 'Counter',
-      startedAt: new Date(),
       notes: params.notes
     });
+    var items = Array.isArray(params.items) ? params.items : [];
+    if (items.length) {
+      var n = replaceExpected_(ss, task, items);
+      var found = findTask_(ss, task.taskId);
+      writeTaskFields_(found.sheet, found.row, { 'Expected Pallets': n });
+      task = findTask_(ss, task.taskId).task;
+    }
     clearMonitorCache_();
     return { ok: true, task: task };
   });
+}
+
+// A counter picks a task from the pool. First come, first served: a task already
+// picked by someone else is refused. Returns the task's stored pallet list, if any.
+function claimTask(params) {
+  params = params || {};
+  return withLock_(function() {
+    var ss = getSpreadsheet_();
+    var found = findTask_(ss, params.taskId);
+    if (!found) throw new Error('Task ' + params.taskId + ' not found.');
+    var t = found.task;
+    if (OPEN_STATUSES.indexOf(t.status) === -1) throw new Error('Task ' + t.taskId + ' is ' + t.status + '.');
+    var me = (Array.isArray(params.counter) ? params.counter : [params.counter]).map(function(v) { return String(v || '').trim(); }).filter(Boolean);
+    if (!me.length) throw new Error('Sign in to WMS first.');
+    var mine = me.map(normName_);
+    if (t.assignedTo && mine.indexOf(normName_(t.assignedTo)) === -1) {
+      throw new Error('Already picked by ' + t.assignedTo + '.');
+    }
+    var updates = { 'Assigned To': t.assignedTo || me[0], 'Status': 'In Progress' };
+    if (!t.startedAt) updates['Started At'] = new Date();
+    writeTaskFields_(found.sheet, found.row, updates);
+    SpreadsheetApp.flush();
+    clearMonitorCache_();
+    return { ok: true, task: findTask_(ss, t.taskId).task, items: readExpected_(ss, t.taskId) };
+  });
+}
+
+// The counter who picked a task puts it back in the pool.
+function releaseTask(params) {
+  params = params || {};
+  return withLock_(function() {
+    var ss = getSpreadsheet_();
+    var found = findTask_(ss, params.taskId);
+    if (!found) throw new Error('Task ' + params.taskId + ' not found.');
+    var t = found.task;
+    var mine = (Array.isArray(params.counter) ? params.counter : [params.counter]).map(normName_).filter(Boolean);
+    if (t.assignedTo && mine.indexOf(normName_(t.assignedTo)) === -1) {
+      throw new Error('This task is picked by ' + t.assignedTo + ', not you.');
+    }
+    writeTaskFields_(found.sheet, found.row, { 'Assigned To': '', 'Status': 'Open' });
+    clearMonitorCache_();
+    return { ok: true, task: findTask_(ss, t.taskId).task };
+  });
+}
+
+// Replaces a task's stored pallet list. Returns how many pallets were stored.
+function replaceExpected_(ss, t, items) {
+  var expSheet = getOrCreateSheet_(ss, EXPECTED_TAB, EXPECTED_HEADERS);
+  var width = EXPECTED_HEADERS.length;
+  var lastRow = expSheet.getLastRow();
+  var keep = [];
+  if (lastRow >= 2) {
+    keep = expSheet.getRange(2, 1, lastRow - 1, width).getValues()
+      .filter(function(r) { return String(r[0]) !== t.taskId; });
+    expSheet.getRange(2, 1, lastRow - 1, width).clearContent();
+  }
+  var now = new Date();
+  var fresh = items.map(function(i) {
+    return [t.taskId, t.warehouseId, i.lpn || '', i.itemId || '', i.itemName || '', i.sysLocation || '',
+      Number(i.sysActualQty || 0), i.customerNo || t.customerNo, now,
+      Number(i.sysAllocQty || 0), Number(i.sysAvailQty || 0), i.customerName || t.customerName || '',
+      i.inboundNo || '', i.poNo || ''];
+  });
+  var all = keep.concat(fresh);
+  if (all.length) {
+    expSheet.getRange(2, 1, all.length, width).setValues(all.map(function(r) {
+      while (r.length < width) r.push('');
+      r[8] = sheetTime_(r[8]); return r;
+    }));
+    expSheet.getRange(2, 9, all.length, 1).setNumberFormat(DATE_TIME_FORMAT);
+  }
+  return fresh.length;
+}
+
+function readExpected_(ss, taskId) {
+  var exp = ss.getSheetByName(EXPECTED_TAB);
+  if (!exp || exp.getLastRow() < 2) return [];
+  var width = Math.min(EXPECTED_HEADERS.length, Math.max(9, exp.getLastColumn()));
+  return exp.getRange(2, 1, exp.getLastRow() - 1, width).getValues()
+    .filter(function(r) { return String(r[0]) === String(taskId); })
+    .map(function(r) {
+      return {
+        lpn: String(r[2] || ''), itemId: String(r[3] || ''), itemName: String(r[4] || ''),
+        sysLocation: String(r[5] || ''), sysActualQty: Number(r[6] || 0), customerNo: String(r[7] || ''),
+        sysAllocQty: Number(r[9] || 0), sysAvailQty: r[10] === '' || r[10] === undefined ? null : Number(r[10]),
+        customerName: String(r[11] || ''), inboundNo: String(r[12] || ''), poNo: String(r[13] || '')
+      };
+    });
 }
 
 // Called after the counter loads the task's inventory: stores the expected pallet
@@ -234,27 +335,9 @@ function startTask(params) {
     var items = Array.isArray(params.items) ? params.items : [];
     var now = new Date();
 
-    var expSheet = getOrCreateSheet_(ss, EXPECTED_TAB, EXPECTED_HEADERS);
-    var lastRow = expSheet.getLastRow();
-    var keep = [];
-    if (lastRow >= 2) {
-      keep = expSheet.getRange(2, 1, lastRow - 1, EXPECTED_HEADERS.length).getValues()
-        .filter(function(r) { return String(r[0]) !== t.taskId; });
-      expSheet.getRange(2, 1, lastRow - 1, EXPECTED_HEADERS.length).clearContent();
-    }
-    var fresh = items.map(function(i) {
-      return [t.taskId, t.warehouseId, i.lpn || '', i.itemId || '', i.itemName || '', i.sysLocation || '',
-        Number(i.sysActualQty || 0), i.customerNo || t.customerNo, now];
-    });
-    var all = keep.concat(fresh);
-    if (all.length) {
-      expSheet.getRange(2, 1, all.length, EXPECTED_HEADERS.length).setValues(all.map(function(r) {
-        r[8] = sheetTime_(r[8]); return r;
-      }));
-      expSheet.getRange(2, 9, all.length, 1).setNumberFormat(DATE_TIME_FORMAT);
-    }
+    var stored = replaceExpected_(ss, t, items);
 
-    var updates = { 'Status': 'In Progress', 'Expected Pallets': fresh.length };
+    var updates = { 'Status': 'In Progress', 'Expected Pallets': stored };
     if (!t.startedAt) updates['Started At'] = now;
     if (!t.assignedTo && params.counter) updates['Assigned To'] = String(params.counter).trim();
     writeTaskFields_(found.sheet, found.row, updates);
@@ -297,7 +380,7 @@ function getMonitorData(params) {
   }
 }
 
-// Supervisor assigns a task from the monitor page.
+// Supervisor creates a task from the monitor page. It goes to the pool.
 function monitorCreateTask(params) {
   params = params || {};
   try {
@@ -313,7 +396,7 @@ function monitorCreateTask(params) {
       customerNo: params.customerNo,
       customerName: params.customerName,
       locations: params.locations,
-      assignedTo: params.assignedTo,
+      assignedTo: '', // every new task goes to the pool; counters pick it
       status: 'Open',
       source: 'Supervisor',
       createdBy: 'Monitor',
