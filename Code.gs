@@ -29,7 +29,7 @@ var RECORD_ID_COL = COL['Record ID'] + 1;
 var TASK_HEADERS = [
   'Task ID', 'Warehouse ID', 'Customer No', 'Customer Name', 'Locations', 'Assigned To',
   'Status', 'Source', 'Created At', 'Created By', 'Started At', 'Completed At',
-  'Expected Pallets', 'Notes'
+  'Expected Pallets', 'Notes', 'Completed By'
 ];
 var TCOL = {};
 TASK_HEADERS.forEach(function(h, i) { TCOL[h] = i; });
@@ -353,7 +353,10 @@ function completeTask(params) {
     var ss = getSpreadsheet_();
     var found = findTask_(ss, params.taskId);
     if (!found) throw new Error('Task ' + params.taskId + ' not found.');
-    writeTaskFields_(found.sheet, found.row, { 'Status': 'Completed', 'Completed At': new Date() });
+    var by = Array.isArray(params.counter) ? params.counter[0] : params.counter;
+    writeTaskFields_(found.sheet, found.row, {
+      'Status': 'Completed', 'Completed At': new Date(), 'Completed By': String(by || '').trim()
+    });
     clearMonitorCache_();
     return { ok: true, task: findTask_(ss, params.taskId).task };
   });
@@ -424,8 +427,8 @@ function monitorUpdateTask(params) {
       var allowed = ['Open', 'In Progress', 'Completed', 'Cancelled'];
       if (allowed.indexOf(params.status) === -1) throw new Error('Unknown status ' + params.status);
       updates['Status'] = params.status;
-      if (params.status === 'Completed') updates['Completed At'] = new Date();
-      if (params.status === 'Open' || params.status === 'In Progress') updates['Completed At'] = '';
+      if (params.status === 'Completed') { updates['Completed At'] = new Date(); updates['Completed By'] = 'Monitor'; }
+      if (params.status === 'Open' || params.status === 'In Progress') { updates['Completed At'] = ''; updates['Completed By'] = ''; }
     }
     if (params.assignedTo !== undefined) updates['Assigned To'] = String(params.assignedTo || '').trim();
     writeTaskFields_(found.sheet, found.row, updates);
@@ -542,7 +545,7 @@ function buildMonitorData_(ss) {
     return {
       taskId: t.taskId, warehouseId: t.warehouseId, customerNo: t.customerNo, customerName: t.customerName,
       locations: t.locations, assignedTo: t.assignedTo, status: t.status, source: t.source,
-      createdAt: t.createdAt, startedAt: t.startedAt, completedAt: t.completedAt,
+      createdAt: t.createdAt, startedAt: t.startedAt, completedAt: t.completedAt, completedBy: t.completedBy,
       expected: t.expected, counted: t.counted, countedExpected: t.countedExpected, extra: t.extra,
       variances: t.variances, netUnits: t.netUnits, lastActivity: t.lastActivity,
       counters: Object.keys(t.counters).filter(Boolean)
@@ -629,7 +632,8 @@ function taskFromRow_(r) {
     startedAt: toIso_(r[TCOL['Started At']]),
     completedAt: toIso_(r[TCOL['Completed At']]),
     expectedPallets: Number(r[TCOL['Expected Pallets']] || 0),
-    notes: String(r[TCOL['Notes']] || '')
+    notes: String(r[TCOL['Notes']] || ''),
+    completedBy: String(r[TCOL['Completed By']] || '')
   };
 }
 
@@ -650,6 +654,7 @@ function addTask_(ss, t) {
   row[TCOL['Completed At']] = '';
   row[TCOL['Expected Pallets']] = '';
   row[TCOL['Notes']] = String(t.notes || '').trim();
+  row[TCOL['Completed By']] = '';
   var at = sheet.getLastRow() + 1;
   sheet.getRange(at, 1, 1, TASK_HEADERS.length).setValues([row]);
   formatTaskTimes_(sheet, at, 1);
