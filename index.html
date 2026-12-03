@@ -18,7 +18,7 @@
   </script>
   <script>
     // Startup diagnostics: show any script error on screen (no console on PDAs / Apps Script).
-    window.CCP_BUILD = '2026-12-02.1';
+    window.CCP_BUILD = '2026-12-02.2';
     window.__ccpShowError = function (msg) {
       try {
         var box = document.getElementById('ccp-error-banner');
@@ -583,7 +583,7 @@
       </div>
     </div>
   </main>
-  <div class="text-center text-[10px] text-slate-400 py-1 no-print">CycleCount Pro build <span id="ccp-build-label">2026-12-02.1</span></div>
+  <div class="text-center text-[10px] text-slate-400 py-1 no-print">CycleCount Pro build <span id="ccp-build-label">2026-12-02.2</span></div>
 
   <!-- ======================================================================= -->
   <!-- COUNT TASK PICKER: assigned / open tasks, or create your own               -->
@@ -2321,7 +2321,7 @@
         }
         btn.disabled = true;
         try {
-          const res = await callServer('completeTask', { taskId: task.taskId });
+          const res = await callServer('completeTask', { taskId: task.taskId, counter: authSession.username || authSession.displayName || '' });
           if (!res?.ok) throw new Error(res?.error || 'Could not complete task');
           this.activate(null);
           this.tasks = this.tasks.filter(t => t.taskId !== task.taskId);
@@ -3487,7 +3487,8 @@
         'Total Allocation': r.sysAlloc,
         'Total Remaining': r.sysRem,
         'Total Counted': r.physCounted,
-        'Net Diff (vs Sys, counted pallets)': r.varianceVsSys ?? '',
+        'Diff (Counted - Remaining, counted pallets)': r.diffVsRem ?? '',
+        'Diff vs Sys Actual (counted pallets)': r.varianceVsSys ?? '',
         'Observed Bays': r.locationsStr
       }));
 
@@ -3504,7 +3505,8 @@
         'Allocation': i.sysAllocQty,
         'Remaining': i.sysAvailQty,
         'Counted': i.counted ? i.actualQty : '',
-        'Variance': i.counted ? (i.actualQty - i.sysActualQty) : '',
+        'Diff (Counted - Remaining)': i.counted ? remDiff(i) : '',
+        'Diff vs Sys Actual': i.counted ? (i.actualQty - i.sysActualQty) : '',
         'Status': i.counted ? 'Audited' : 'Pending',
         'Counted At': localStamp(i.countedAt),
         'Reason': i.reasonCode || '',
@@ -3876,6 +3878,7 @@
           sysRem: 0,
           physCounted: 0,
           countedSys: 0,
+          countedRem: 0,
           locations: new Set()
         };
         row.palletsTotal += 1;
@@ -3883,6 +3886,7 @@
           row.palletsCounted += 1;
           row.physCounted += item.actualQty ?? 0;
           row.countedSys += item.sysActualQty || 0;
+          row.countedRem += item.sysAvailQty || 0;
         }
         if (item.isNoLp || String(item.lpn).startsWith('NO-LP')) row.noLpCount += 1;
         row.sysActual += item.sysActualQty || 0;
@@ -3896,9 +3900,15 @@
         ...r,
         // Compare counted pallets with their own system qty; uncounted pallets are not "missing".
         varianceVsSys: r.palletsCounted ? r.physCounted - r.countedSys : null,
+        // Report Diff: counted minus remaining (available) qty, counted pallets only.
+        diffVsRem: r.palletsCounted ? r.physCounted - r.countedRem : null,
         locationsStr: Array.from(r.locations).join(', ')
       }));
     }
+
+    // Report Diff = counted qty - remaining (available) qty. Null while not counted.
+    function remDiff(i) { return i.counted ? (i.actualQty ?? 0) - (i.sysAvailQty || 0) : null; }
+    const signedNum = v => v === null || v === undefined ? '--' : `${v > 0 ? '+' : ''}${v}`;
 
     function renderFinalReport() {
       const thead = document.getElementById('report-thead');
@@ -3927,7 +3937,7 @@
             <th class="py-2 px-2 text-right">Alloc</th>
             <th class="py-2 px-2 text-right">Rem</th>
             <th class="py-2 px-2 text-right">Counted</th>
-            <th class="py-2 px-2 text-right">Diff</th>
+            <th class="py-2 px-2 text-right" title="Counted − Remaining">Diff (Cnt − Rem)</th>
             <th class="py-2 px-2.5">Bays</th>
           </tr>
         `;
@@ -3940,16 +3950,16 @@
             <td class="py-2 px-2 text-right font-mono">${r.sysAlloc}</td>
             <td class="py-2 px-2 text-right font-mono">${r.sysRem}</td>
             <td class="py-2 px-2 text-right font-mono font-bold">${r.physCounted}</td>
-            <td class="py-2 px-2 text-right font-mono font-bold ${r.varianceVsSys === null ? 'text-slate-400' : r.varianceVsSys === 0 ? 'text-emerald-600' : 'text-rose-600'}">${r.varianceVsSys === null ? '--' : `${r.varianceVsSys > 0 ? '+' : ''}${r.varianceVsSys}`}</td>
+            <td class="py-2 px-2 text-right font-mono font-bold ${r.diffVsRem === null ? 'text-slate-400' : r.diffVsRem === 0 ? 'text-emerald-600' : 'text-rose-600'}">${signedNum(r.diffVsRem)}</td>
             <td class="py-2 px-2.5 font-mono text-[11px]">${escapeHtml(r.locationsStr)}</td>
           </tr>
         `).join('');
         const totSys = rows.reduce((s, r) => s + r.sysActual, 0);
         const totCnt = rows.reduce((s, r) => s + r.physCounted, 0);
-        const totDiff = rows.reduce((s, r) => s + (r.varianceVsSys || 0), 0);
+        const totDiff = rows.reduce((s, r) => s + (r.diffVsRem || 0), 0);
         tfoot.innerHTML = `
           <tr>
-            <td colspan="3" class="py-2 px-2.5">Grand Total (${rows.length} SKUs) · Diff = counted pallets only</td>
+            <td colspan="3" class="py-2 px-2.5">Grand Total (${rows.length} SKUs) · Diff = counted − remaining, counted pallets only</td>
             <td class="py-2 px-2 text-right font-mono">${totSys}</td>
             <td class="py-2 px-2 text-right font-mono">${rows.reduce((s, r) => s + r.sysAlloc, 0)}</td>
             <td class="py-2 px-2 text-right font-mono">${rows.reduce((s, r) => s + r.sysRem, 0)}</td>
@@ -3966,13 +3976,14 @@
             <th class="py-2 px-2">Act Loc</th>
             <th class="py-2 px-2.5">Item ID / Name</th>
             <th class="py-2 px-2 text-right">Sys Actual</th>
+            <th class="py-2 px-2 text-right">Rem</th>
             <th class="py-2 px-2 text-right">Counted</th>
-            <th class="py-2 px-2 text-right">Diff</th>
+            <th class="py-2 px-2 text-right" title="Counted − Remaining">Diff (Cnt − Rem)</th>
             <th class="py-2 px-2.5">Status / Notes</th>
           </tr>
         `;
         tbody.innerHTML = state.items.map(i => {
-          const diff = i.counted ? ((i.actualQty ?? 0) - (i.sysActualQty || 0)) : null;
+          const diff = remDiff(i);
           return `
             <tr>
               <td class="py-2 px-2.5 font-mono font-bold">${escapeHtml(i.lpn)}</td>
@@ -3980,6 +3991,7 @@
               <td class="py-2 px-2 font-mono">${escapeHtml(i.actualLocation || i.sysLocation)}</td>
               <td class="py-2 px-2.5"><span class="font-mono font-bold">${escapeHtml(i.itemId)}</span> — ${escapeHtml(i.itemName)}</td>
               <td class="py-2 px-2 text-right font-mono">${i.sysActualQty}</td>
+              <td class="py-2 px-2 text-right font-mono">${i.sysAvailQty ?? 0}</td>
               <td class="py-2 px-2 text-right font-mono font-bold">${i.counted ? i.actualQty : '--'}</td>
               <td class="py-2 px-2 text-right font-mono font-bold ${diff === null ? '' : diff === 0 ? 'text-emerald-600' : 'text-rose-600'}">${diff === null ? '--' : `${diff > 0 ? '+' : ''}${diff}`}</td>
               <td class="py-2 px-2.5">${!i.counted ? 'Pending'
@@ -3992,11 +4004,12 @@
         const totSys = state.items.reduce((s, i) => s + (i.sysActualQty || 0), 0);
         const counted = state.items.filter(i => i.counted);
         const totCnt = counted.reduce((s, i) => s + (i.actualQty ?? 0), 0);
-        const totDiff = counted.reduce((s, i) => s + ((i.actualQty ?? 0) - (i.sysActualQty || 0)), 0);
+        const totDiff = counted.reduce((s, i) => s + remDiff(i), 0);
         tfoot.innerHTML = `
           <tr>
-            <td colspan="4" class="py-2 px-2.5">Grand Total (${state.items.length} Pallets) · Diff = counted pallets only</td>
+            <td colspan="4" class="py-2 px-2.5">Grand Total (${state.items.length} Pallets) · Diff = counted − remaining, counted pallets only</td>
             <td class="py-2 px-2 text-right font-mono">${totSys}</td>
+            <td class="py-2 px-2 text-right font-mono">${state.items.reduce((s, i) => s + (i.sysAvailQty || 0), 0)}</td>
             <td class="py-2 px-2 text-right font-mono">${totCnt}</td>
             <td class="py-2 px-2 text-right font-mono ${totDiff === 0 ? 'text-emerald-600' : 'text-rose-600'}">${totDiff > 0 ? '+' : ''}${totDiff}</td>
             <td></td>

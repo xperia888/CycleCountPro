@@ -147,6 +147,14 @@
     #gate-code { font-family: var(--mono); font-size: 18px; padding: 10px 12px; border-width: 2px; border-radius: 12px; }
     #gate-btn { font-size: 16px; font-weight: 800; padding: 11px; border-radius: 12px; }
     .msg { padding: 9px 12px; border-radius: 10px; font-size: 13px; }
+    /* Task-completed alerts: stay until dismissed */
+    #done-alerts { position: fixed; top: 12px; right: 12px; z-index: 60; display: flex; flex-direction: column; gap: 8px; width: min(380px, calc(100vw - 24px)); }
+    .done-alert { background: var(--panel); color: var(--text, inherit); border: 2px solid var(--ok); border-radius: 12px; padding: 10px 12px; box-shadow: 0 10px 30px rgba(0,0,0,.25); font-size: 13px; animation: doneIn .25s ease-out; }
+    .done-alert .h { display: flex; align-items: center; gap: 8px; font-weight: 800; color: var(--ok-text); }
+    .done-alert .h button { margin-left: auto; }
+    .done-alert .b { margin-top: 4px; line-height: 1.45; }
+    #done-alerts .all { align-self: flex-end; }
+    @keyframes doneIn { from { transform: translateY(-8px); opacity: 0; } to { transform: none; opacity: 1; } }
     .msg.err { background: var(--bad-soft); color: var(--bad-text); }
     .msg.ok { background: var(--ok-soft); color: var(--ok-text); }
     label.chk { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; color: var(--text2); }
@@ -225,6 +233,7 @@
       <div class="sync" id="sync"><span class="sdot"></span><span id="sync-text">Connecting…</span></div>
     </div>
   </header>
+  <div id="done-alerts" aria-live="assertive"></div>
 
   <main id="dash">
     <div class="controls">
@@ -285,6 +294,7 @@
     var REFRESH_MS = 30000;
     var STALL_MIN = 15;
     var mon = { code: '', data: null, timer: null, loading: false };
+    var BASE_TITLE = document.title;
 
     function $(id) { return document.getElementById(id); }
     function esc(v) {
@@ -463,6 +473,81 @@
       }).then(function () { mon.loading = false; });
     }
 
+    // ------------------------------------------------------ task completed alerts
+    // Each task completed by a counter since this screen last looked raises an alert
+    // (with a chime) that stays until dismissed. Remembered per screen, so a refresh
+    // does not repeat it, and completions while the screen was closed still show.
+    var DONE_SEEN_KEY = 'ccp_monitor_done_seen_v1';
+    var doneAlerts = [];
+    function doneKey(t) { return t.taskId + '@' + t.completedAt; }
+    function checkCompleted(data) {
+      var seenRaw = load(DONE_SEEN_KEY);
+      var seen = {};
+      try { seen = seenRaw ? JSON.parse(seenRaw) : null; } catch (e) { seen = null; }
+      var done = (data.tasks || []).filter(function (t) { return t.status === 'Completed' && t.completedAt; });
+      if (!seen) {
+        // First time on this screen: alert only for tasks finished in the last 2 hours.
+        seen = {};
+        var cutoff = Date.now() - 2 * 3600 * 1000;
+        done.forEach(function (t) { if (new Date(t.completedAt).getTime() < cutoff) seen[doneKey(t)] = 1; });
+      }
+      var fresh = done.filter(function (t) { return !seen[doneKey(t)] && t.completedBy !== 'Monitor'; });
+      done.forEach(function (t) { if (t.completedBy === 'Monitor') seen[doneKey(t)] = 1; });
+      // Keep only keys of tasks still in the data, so the list does not grow forever.
+      var keep = {};
+      done.forEach(function (t) { if (seen[doneKey(t)]) keep[doneKey(t)] = 1; });
+      store(DONE_SEEN_KEY, JSON.stringify(keep));
+      fresh.forEach(function (t) {
+        if (!doneAlerts.some(function (a) { return doneKey(a) === doneKey(t); })) doneAlerts.push(t);
+      });
+      if (fresh.length) chime();
+      renderDoneAlerts();
+    }
+    function dismissDone(key) {
+      var seen = {};
+      try { seen = JSON.parse(load(DONE_SEEN_KEY) || '{}') || {}; } catch (e) { seen = {}; }
+      doneAlerts = doneAlerts.filter(function (t) {
+        if (key && doneKey(t) !== key) return true;
+        seen[doneKey(t)] = 1; return false;
+      });
+      store(DONE_SEEN_KEY, JSON.stringify(seen));
+      renderDoneAlerts();
+    }
+    function renderDoneAlerts() {
+      var box = $('done-alerts');
+      box.innerHTML = doneAlerts.map(function (t) {
+        var pallets = t.expected ? Math.min(t.countedExpected, t.expected) + ' / ' + t.expected + ' pallets' : t.counted + ' pallets counted';
+        var left = t.expected ? Math.max(0, t.expected - t.countedExpected) : 0;
+        return '<div class="done-alert" role="alert">' +
+          '<div class="h">✓ Task completed <span class="mono" style="font-weight:700">' + esc(t.warehouseId) + '</span>' +
+            '<button class="tiny" data-done-dismiss="' + esc(doneKey(t)) + '">OK</button></div>' +
+          '<div class="b"><b class="mono">' + esc(t.customerNo) + '</b> ' + esc(t.customerName) + ' · ' + esc(t.taskId) + '<br>' +
+            'by <b>' + esc(t.completedBy || t.assignedTo || 'counter') + '</b> at ' + new Date(t.completedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) +
+            ' · ' + pallets +
+            (left ? ' · <span class="neg">' + left + ' not counted</span>' : '') +
+            (t.noLp ? ' · ' + t.noLp + ' counted without LP (' + t.noLpUnits + ' units)' : '') +
+            (t.variances ? ' · <span class="neg">' + t.variances + ' variance' + (t.variances > 1 ? 's' : '') + '</span>' : '') +
+          '</div></div>';
+      }).join('') + (doneAlerts.length > 1 ? '<button class="tiny all" data-done-dismiss="*">Dismiss all</button>' : '');
+      document.title = (doneAlerts.length ? '(' + doneAlerts.length + ') ✓ ' : '') + BASE_TITLE;
+    }
+    function chime() {
+      try {
+        var Ctx = window.AudioContext || window.webkitAudioContext;
+        if (!Ctx) return;
+        var ac = chime.ac || (chime.ac = new Ctx());
+        if (ac.state === 'suspended') ac.resume();
+        [880, 1175].forEach(function (f, i) {
+          var o = ac.createOscillator(), g = ac.createGain();
+          o.frequency.value = f; o.type = 'sine';
+          var t0 = ac.currentTime + i * 0.18;
+          g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(0.25, t0 + 0.02);
+          g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.35);
+          o.connect(g); g.connect(ac.destination); o.start(t0); o.stop(t0 + 0.4);
+        });
+      } catch (e) { /* sound is optional */ }
+    }
+
     function startTimer() {
       stopTimer();
       if ($('f-auto').checked) mon.timer = setInterval(refresh, REFRESH_MS);
@@ -475,6 +560,7 @@
         return;
       }
       mon.data = data;
+      checkCompleted(data);
       $('updated').textContent = new Date(data.generatedAt).toLocaleTimeString();
       mon.lastOkAt = Date.now(); mon.syncError = false; renderSync();
       $('status-line').textContent = $('f-auto').checked ? 'auto-refresh every 30 s' : 'auto-refresh off';
@@ -614,6 +700,7 @@
             '<div class="small muted">' +
               (t.variances ? '<span class="neg">' + t.variances + ' variance' + (t.variances > 1 ? 's' : '') + '</span> · net ' + signed(t.netUnits) + ' units · ' : '') +
               (t.extra ? t.extra + ' not on list · ' : '') +
+              (t.noLp ? t.noLp + ' without LP · ' : '') +
               'last count ' + ago(t.lastActivity) + '</div></div>' +
           '<div class="actions">' +
             (open ? '<button class="tiny" data-act="reassign" data-id="' + esc(t.taskId) + '">Reassign</button>' +
@@ -801,6 +888,10 @@
       });
       $('refresh-btn').addEventListener('click', refresh);
       $('f-wh').addEventListener('change', function () { if (mon.data) render(mon.data); });
+      $('done-alerts').addEventListener('click', function (e) {
+        var b = e.target.closest('[data-done-dismiss]');
+        if (b) { var k = b.getAttribute('data-done-dismiss'); dismissDone(k === '*' ? '' : k); }
+      });
       $('f-closed').addEventListener('change', function () { if (mon.data) render(mon.data); });
       $('f-auto').addEventListener('change', function () { startTimer(); if (mon.data) render(mon.data); });
       $('lock-btn').addEventListener('click', function () {
