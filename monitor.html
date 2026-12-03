@@ -525,6 +525,7 @@
             'by <b>' + esc(t.completedBy || t.assignedTo || 'counter') + '</b> at ' + new Date(t.completedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) +
             ' · ' + pallets +
             (left ? ' · <span class="neg">' + left + ' not counted</span>' : '') +
+            (t.noLp ? ' · ' + t.noLp + ' counted without LP (' + t.noLpUnits + ' units)' : '') +
             (t.variances ? ' · <span class="neg">' + t.variances + ' variance' + (t.variances > 1 ? 's' : '') + '</span>' : '') +
           '</div></div>';
       }).join('') + (doneAlerts.length > 1 ? '<button class="tiny all" data-done-dismiss="*">Dismiss all</button>' : '');
@@ -699,6 +700,7 @@
             '<div class="small muted">' +
               (t.variances ? '<span class="neg">' + t.variances + ' variance' + (t.variances > 1 ? 's' : '') + '</span> · net ' + signed(t.netUnits) + ' units · ' : '') +
               (t.extra ? t.extra + ' not on list · ' : '') +
+              (t.noLp ? t.noLp + ' without LP · ' : '') +
               'last count ' + ago(t.lastActivity) + '</div></div>' +
           '<div class="actions">' +
             (open ? '<button class="tiny" data-act="reassign" data-id="' + esc(t.taskId) + '">Reassign</button>' +

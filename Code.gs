@@ -444,7 +444,7 @@ function buildMonitorData_(ss) {
   tasks.forEach(function(t) {
     t.expectedLpns = {};
     t.expected = Number(t.expectedPallets || 0);
-    t.counted = 0; t.countedExpected = 0; t.extra = 0;
+    t.counted = 0; t.countedExpected = 0; t.extra = 0; t.noLp = 0; t.noLpUnits = 0;
     t.variances = 0; t.netUnits = 0; t.lastActivity = ''; t.counters = {};
     taskById[t.taskId] = t;
   });
@@ -520,6 +520,8 @@ function buildMonitorData_(ss) {
     if (t) {
       t.counted++;
       if (t.expectedLpns[rec.lpn]) t.countedExpected++; else t.extra++;
+      // Counted without an LP label: a new NO-LP-… pallet, or a listed pallet verified by item.
+      if (rec.lpn.indexOf('NO-LP') === 0 || rec.notes.indexOf('[No-LP') === 0) { t.noLp++; t.noLpUnits += rec.counted; }
       if (rec.variance !== 0 || locMismatch) t.variances++;
       t.netUnits += rec.variance;
       if (!t.lastActivity || rec.ts > t.lastActivity) t.lastActivity = rec.ts;
@@ -547,6 +549,7 @@ function buildMonitorData_(ss) {
       locations: t.locations, assignedTo: t.assignedTo, status: t.status, source: t.source,
       createdAt: t.createdAt, startedAt: t.startedAt, completedAt: t.completedAt, completedBy: t.completedBy,
       expected: t.expected, counted: t.counted, countedExpected: t.countedExpected, extra: t.extra,
+      noLp: t.noLp, noLpUnits: t.noLpUnits,
       variances: t.variances, netUnits: t.netUnits, lastActivity: t.lastActivity,
       counters: Object.keys(t.counters).filter(Boolean)
     };
