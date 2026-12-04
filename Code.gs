@@ -52,6 +52,7 @@ var TASK_TIME_COLS = ['Created At', 'Started At', 'Completed At'];
 // Bumped when the JSON API changes. Clients check it (GET ?health=1) before sending
 // actions, so an outdated deployment is reported instead of misreading requests.
 var API_VERSION = 4;
+var CODE_VERSION = '2.6.0'; // keep in step with the app's version (index.html CCP_VERSION)
 
 // ---------------------------------------------------------------------------
 // Web app entry points
@@ -112,14 +113,15 @@ function getSyncHealth() {
     var ss = getSpreadsheet_();
     return {
       ok: true,
-      service: 'CycleCount Pro v2 Google Sheet Sync',
+      service: 'CycleCount Pro Google Sheet Sync',
       status: 'READY',
+      version: CODE_VERSION,
       apiVersion: API_VERSION,
       spreadsheet: ss.getName(),
       timestamp: new Date().toISOString()
     };
   } catch (err) {
-    return { ok: false, status: 'NOT_CONFIGURED', apiVersion: API_VERSION, error: errorMessage_(err) };
+    return { ok: false, status: 'NOT_CONFIGURED', version: CODE_VERSION, apiVersion: API_VERSION, error: errorMessage_(err) };
   }
 }
 
@@ -444,7 +446,7 @@ function buildMonitorData_(ss) {
   tasks.forEach(function(t) {
     t.expectedLpns = {};
     t.expected = Number(t.expectedPallets || 0);
-    t.counted = 0; t.countedExpected = 0; t.extra = 0; t.noLp = 0; t.noLpUnits = 0;
+    t.counted = 0; t.countedExpected = 0; t.extra = 0; t.noLp = 0; t.noLpUnits = 0; t.noLpStandalone = 0;
     t.variances = 0; t.netUnits = 0; t.lastActivity = ''; t.counters = {};
     taskById[t.taskId] = t;
   });
@@ -495,6 +497,7 @@ function buildMonitorData_(ss) {
       customerName: String(r[COL['Customer Name']] || '')
     };
     if (!rec.lpn) return;
+    rec.noLp = rec.lpn.indexOf('NO-LP') === 0;
     latest[rec.taskId + '|' + rec.warehouseId + '|' + rec.lpn] = rec;
 
     var pk = rec.warehouseId + '|' + rec.lpn;
@@ -517,17 +520,24 @@ function buildMonitorData_(ss) {
     var rec = latest[k];
     var t = taskById[rec.taskId];
     var locMismatch = rec.actualLocation && rec.sysLocation && rec.actualLocation !== rec.sysLocation;
+    // A NO-LP-… pallet has no system qty of its own (it stands in for a listed pallet whose
+    // label is missing), so its count is not a +variance.
+    var standaloneNoLp = rec.lpn.indexOf('NO-LP') === 0;
+    rec.noLp = standaloneNoLp;
     if (t) {
       t.counted++;
-      if (t.expectedLpns[rec.lpn]) t.countedExpected++; else t.extra++;
+      if (t.expectedLpns[rec.lpn]) t.countedExpected++; else if (!standaloneNoLp) t.extra++;
       // Counted without an LP label: a new NO-LP-… pallet, or a listed pallet verified by item.
-      if (rec.lpn.indexOf('NO-LP') === 0 || rec.notes.indexOf('[No-LP') === 0) { t.noLp++; t.noLpUnits += rec.counted; }
-      if (rec.variance !== 0 || locMismatch) t.variances++;
-      t.netUnits += rec.variance;
+      if (standaloneNoLp || rec.notes.indexOf('[No-LP') === 0) { t.noLp++; t.noLpUnits += rec.counted; }
+      if (standaloneNoLp) t.noLpStandalone++;
+      else {
+        if (rec.variance !== 0 || locMismatch) t.variances++;
+        t.netUnits += rec.variance;
+      }
       if (!t.lastActivity || rec.ts > t.lastActivity) t.lastActivity = rec.ts;
       t.counters[rec.auditor] = true;
     }
-    if (rec.variance !== 0 || locMismatch) variances.push(rec);
+    if (standaloneNoLp || rec.variance !== 0 || locMismatch) variances.push(rec);
   });
   variances.sort(function(a, b) { return a.ts < b.ts ? 1 : -1; });
 
@@ -549,7 +559,7 @@ function buildMonitorData_(ss) {
       locations: t.locations, assignedTo: t.assignedTo, status: t.status, source: t.source,
       createdAt: t.createdAt, startedAt: t.startedAt, completedAt: t.completedAt, completedBy: t.completedBy,
       expected: t.expected, counted: t.counted, countedExpected: t.countedExpected, extra: t.extra,
-      noLp: t.noLp, noLpUnits: t.noLpUnits,
+      noLp: t.noLp, noLpUnits: t.noLpUnits, noLpStandalone: t.noLpStandalone,
       variances: t.variances, netUnits: t.netUnits, lastActivity: t.lastActivity,
       counters: Object.keys(t.counters).filter(Boolean)
     };

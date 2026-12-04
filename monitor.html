@@ -207,7 +207,7 @@
         </svg>
       </div>
       <div class="brand-text">
-        <h1>CycleCount<span>Pro</span> — Monitoring</h1>
+        <h1>CycleCount<span>Pro</span> — Monitoring <small id="ver" class="mono" style="font-size:11px;opacity:.7" title="Monitor version / Sheet backend version">v2.6.0</small></h1>
         <div class="sub">
           <select id="f-wh" class="wh-chip" title="Warehouse">
             <option value="">All warehouses</option>
@@ -345,6 +345,9 @@
     }
     function minutesSince(iso) { return iso ? (Date.now() - new Date(iso).getTime()) / 60000 : Infinity; }
     function clock(iso) { return iso ? new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''; }
+    // Pallets done for a task: listed pallets scanned + pallets counted without an LP
+    // (they stand in for listed pallets whose labels were missing).
+    function doneOf(t) { return Math.min((t.countedExpected || 0) + (t.noLpStandalone || 0), t.expected || 0); }
     function signed(n) { n = Number(n || 0); return (n > 0 ? '+' : '') + n; }
 
     // Sheet backend (Apps Script Web App). Used when this page is opened from a static
@@ -386,6 +389,7 @@
     // An older backend does not know the monitor actions and would save each request as a
     // blank count row, so confirm its API version (GET ?health=1) before sending anything.
     var MIN_API_VERSION = 2;
+    var MONITOR_VERSION = '2.6.0';
     var backendChecked = null;
     var OUTDATED_MSG = 'The Apps Script backend is an older version. In Apps Script, paste the latest Code.gs, '
       + 'then Deploy, Manage deployments, Edit, New version.';
@@ -398,6 +402,7 @@
           var h;
           try { h = JSON.parse(text); } catch (e) { throw new Error('Could not reach the Apps Script backend (check the deployment access is "Anyone").'); }
           if (!(Number(h.apiVersion) >= MIN_API_VERSION)) throw new Error(OUTDATED_MSG);
+          $('ver').textContent = 'v' + MONITOR_VERSION + (h.version ? (h.version === MONITOR_VERSION ? '' : ' · backend v' + h.version) : ' · backend older than v2.6.0');
           return h;
         });
       backendChecked.catch(function () { backendChecked = null; }); // retry the check next time
@@ -516,8 +521,9 @@
     function renderDoneAlerts() {
       var box = $('done-alerts');
       box.innerHTML = doneAlerts.map(function (t) {
-        var pallets = t.expected ? Math.min(t.countedExpected, t.expected) + ' / ' + t.expected + ' pallets' : t.counted + ' pallets counted';
-        var left = t.expected ? Math.max(0, t.expected - t.countedExpected) : 0;
+        var pallets = t.expected ? doneOf(t) + ' / ' + t.expected + ' pallets' : t.counted + ' pallets counted';
+        // NO-LP pallets stand in for listed pallets whose labels were missing.
+        var left = t.expected ? Math.max(0, t.expected - t.countedExpected - (t.noLpStandalone || 0)) : 0;
         return '<div class="done-alert" role="alert">' +
           '<div class="h">✓ Task completed <span class="mono" style="font-weight:700">' + esc(t.warehouseId) + '</span>' +
             '<button class="tiny" data-done-dismiss="' + esc(doneKey(t)) + '">OK</button></div>' +
@@ -577,7 +583,7 @@
       });
 
       var expected = 0, done = 0, counted = 0;
-      active.forEach(function (t) { expected += t.expected; done += Math.min(t.countedExpected, t.expected); counted += t.counted; });
+      active.forEach(function (t) { expected += t.expected; done += doneOf(t); counted += t.counted; });
       var counters = (data.counters || []).filter(function (c) { return !wh || inWh(c); });
       var variances = (data.variances || []).filter(inWh);
       var dups = (data.duplicates || []).filter(inWh);
@@ -681,9 +687,9 @@
       $('tasks-count').textContent = '(' + tasks.length + ')';
       if (!tasks.length) { $('tasks').innerHTML = '<div class="empty">No tasks to show. Use “+ Assign task”, or counters can start their own.</div>'; return; }
       $('tasks').innerHTML = tasks.map(function (t) {
-        var pct = t.expected ? Math.min(100, Math.round(t.countedExpected / t.expected * 100)) : 0;
+        var pct = t.expected ? Math.min(100, Math.round(doneOf(t) / t.expected * 100)) : 0;
         var progressText = t.expected
-          ? t.countedExpected + ' / ' + t.expected + ' pallets (' + pct + '%)'
+          ? doneOf(t) + ' / ' + t.expected + ' pallets (' + pct + '%)'
           : (t.counted ? t.counted + ' counted · no pallet list yet' : 'Waiting for the counter to pull inventory');
         var open = t.status === 'Open' || t.status === 'In Progress';
         var stalled = t.status === 'In Progress' && minutesSince(t.lastActivity || t.startedAt) > STALL_MIN;
@@ -735,7 +741,8 @@
           '<td>' + esc(v.warehouseId) + '</td><td class="mono small">' + esc(v.customerNo) + '</td>' +
           '<td class="mono">' + esc(v.lpn) + '</td><td class="small"><span class="mono">' + esc(v.itemId) + '</span><div class="muted">' + esc(v.itemName) + '</div></td>' +
           '<td class="num">' + v.sysActual + '</td><td class="num">' + v.counted + '</td>' +
-          '<td class="num ' + (v.variance > 0 ? 'pos' : v.variance < 0 ? 'neg' : '') + '"><b>' + signed(v.variance) + '</b></td>' +
+          (v.noLp ? '<td class="num muted" title="Counted without an LP label; settled against unscanned pallets of the same item">No LP · ' + v.counted + '</td>'
+            : '<td class="num ' + (v.variance > 0 ? 'pos' : v.variance < 0 ? 'neg' : '') + '"><b>' + signed(v.variance) + '</b></td>') +
           '<td class="small mono">' + (locMismatch ? esc(v.sysLocation) + ' → <b>' + esc(v.actualLocation) + '</b>' : esc(v.sysLocation)) + '</td>' +
           '<td>' + esc(v.auditor) + '</td><td class="small">' + esc([v.reason, v.notes].filter(Boolean).join(' · ')) + '</td></tr>';
       }).join('') : '<tr><td colspan="11" class="empty">No variances.</td></tr>';
@@ -754,7 +761,8 @@
       $('recent').innerHTML = list.length ? list.slice(0, 25).map(function (r) {
         return '<tr><td class="small">' + clock(r.ts) + '</td><td>' + esc(r.auditor) + '</td>' +
           '<td class="small"><span class="mono">' + esc(r.lpn) + '</span><div class="muted">' + esc(r.customerNo || r.warehouseId) + '</div></td>' +
-          '<td class="num ' + (r.variance > 0 ? 'pos' : r.variance < 0 ? 'neg' : '') + '">' + signed(r.variance) + '</td></tr>';
+          (r.noLp ? '<td class="num muted">No LP</td></tr>'
+            : '<td class="num ' + (r.variance > 0 ? 'pos' : r.variance < 0 ? 'neg' : '') + '">' + signed(r.variance) + '</td></tr>');
       }).join('') : '<tr><td colspan="4" class="empty">No counts yet.</td></tr>';
     }
 
