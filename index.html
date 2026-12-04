@@ -18,7 +18,8 @@
   </script>
   <script>
     // Startup diagnostics: show any script error on screen (no console on PDAs / Apps Script).
-    window.CCP_BUILD = '2026-12-02.2';
+    window.CCP_VERSION = '2.6.0';
+    window.CCP_BUILD = '2026-12-03.1';
     window.__ccpShowError = function (msg) {
       try {
         var box = document.getElementById('ccp-error-banner');
@@ -155,7 +156,7 @@
         </div>
         <div class="min-w-0 flex-1">
           <div class="flex items-center gap-1.5 flex-wrap">
-            <h1 class="font-extrabold text-xs sm:text-base tracking-tight text-white">CycleCount<span class="text-amber-400">Pro</span> <span class="inline-flex items-center px-1.5 py-0.2 rounded text-[10px] font-mono font-extrabold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 align-middle">v2</span></h1>
+            <h1 class="font-extrabold text-xs sm:text-base tracking-tight text-white">CycleCount<span class="text-amber-400">Pro</span> <span class="inline-flex items-center px-1.5 py-0.2 rounded text-[10px] font-mono font-extrabold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 align-middle" title="App version">v2.6.0</span></h1>
             <select id="header-wh-select" title="Active Warehouse ID (warehouseId)" class="bg-sky-500/20 text-sky-300 font-mono text-[11px] font-extrabold px-1.5 py-0.5 rounded border border-sky-500/40 focus:outline-none max-w-[115px] sm:max-w-none">
               <option value="ONUS-ONT">ONUS-ONT</option>
               <option value="ONUS-Chino">ONUS-Chino</option>
@@ -583,7 +584,7 @@
       </div>
     </div>
   </main>
-  <div class="text-center text-[10px] text-slate-400 py-1 no-print">CycleCount Pro build <span id="ccp-build-label">2026-12-02.2</span></div>
+  <div class="text-center text-[10px] text-slate-400 py-1 no-print">CycleCount Pro v<span id="ccp-version-label">2.6.0</span> · build <span id="ccp-build-label">2026-12-03.1</span> · Sheet backend <span id="ccp-backend-label">not checked</span></div>
 
   <!-- ======================================================================= -->
   <!-- COUNT TASK PICKER: assigned / open tasks, or create your own               -->
@@ -1981,6 +1982,8 @@
           .then(text => {
             let h;
             try { h = JSON.parse(text); } catch (e) { throw new Error('Could not reach the Google Sheet backend'); }
+            const lbl = document.getElementById('ccp-backend-label');
+            if (lbl) lbl.textContent = h.version ? `v${h.version}${h.version !== window.CCP_VERSION ? ' (app is v' + window.CCP_VERSION + ': update Code.gs)' : ''}` : `API ${h.apiVersion || '?'} (older than v2.6.0: update Code.gs)`;
             if (!(Number(h.apiVersion) >= MIN_BACKEND_API)) {
               throw new Error('The Google Sheet backend (Apps Script) is an older version: update Code.gs and deploy a New version');
             }
@@ -3036,6 +3039,7 @@
     // COMPARE: this device's count (for the active warehouse and task) against
     // another system's item-level report. Per item:
     //   Expected = WMS on-hand + (counted - system) on counted pallets
+    //   (for an item with NO-LP counts, its unscanned pallets count as replaced by them)
     //   Diff     = Expected - other system on-hand
     // -------------------------------------------------------------------------
     const COMPARE_CODES_KEY = 'ccp_compare_codes_v1';
@@ -3146,14 +3150,23 @@
           if (cust && i.customerNo && n(i.customerNo) !== cust) return;
           const k = n(i.itemId);
           if (!k) return;
-          const w = ours.get(k) || { wms: 0, booked: 0, pallets: 0, counted: 0, adj: 0, name: '' };
-          if (!i.isNoLp) { w.wms += Number(i.sysActualQty) || 0; w.booked += Number(i.sysAllocQty) || 0; w.pallets++; }
+          const w = ours.get(k) || { wms: 0, booked: 0, pallets: 0, counted: 0, adj: 0, name: '', noLp: 0, uncountedSys: 0 };
+          // A listed pallet confirmed through No-LP keeps its LP and system qty; only a
+          // NO-LP-… pallet has no system qty (it stands in for an unscanned listed pallet).
+          const standalone = isStandaloneNoLp(i);
+          if (!standalone) { w.wms += Number(i.sysActualQty) || 0; w.booked += Number(i.sysAllocQty) || 0; w.pallets++; }
           if (i.counted) {
-            if (!i.isNoLp) w.counted++;
-            w.adj += (Number(i.actualQty) || 0) - (i.isNoLp ? 0 : (Number(i.sysActualQty) || 0));
-          }
+            if (standalone) w.noLp++; else w.counted++;
+            w.adj += (Number(i.actualQty) || 0) - (standalone ? 0 : (Number(i.sysActualQty) || 0));
+          } else if (!standalone) w.uncountedSys += Number(i.sysActualQty) || 0;
           if (!w.name && i.itemName && n(i.itemName) !== k) w.name = i.itemName;
           ours.set(k, w);
+        });
+        // NO-LP pallets replace the item's unscanned pallets: settle them against those.
+        ours.forEach(w => {
+          if (!w.noLp) return;
+          w.adj -= w.uncountedSys;
+          w.counted = Math.min(w.pallets, w.counted + w.noLp);
         });
 
         const keys = new Set([...other.keys(), ...ours.keys()]);
@@ -3505,7 +3518,7 @@
         'Allocation': i.sysAllocQty,
         'Remaining': i.sysAvailQty,
         'Counted': i.counted ? i.actualQty : '',
-        'Diff (Counted - Remaining)': i.counted ? remDiff(i) : '',
+        'Diff (Counted - Remaining)': isStandaloneNoLp(i) ? 'item level' : i.counted ? remDiff(i) : '',
         'Diff vs Sys Actual': i.counted ? (i.actualQty - i.sysActualQty) : '',
         'Status': i.counted ? 'Audited' : 'Pending',
         'Counted At': localStamp(i.countedAt),
@@ -3879,6 +3892,10 @@
           physCounted: 0,
           countedSys: 0,
           countedRem: 0,
+          standaloneNoLp: 0,
+          standaloneNoLpQty: 0,
+          uncountedPallets: 0,
+          uncountedRem: 0,
           locations: new Set()
         };
         row.palletsTotal += 1;
@@ -3889,6 +3906,8 @@
           row.countedRem += item.sysAvailQty || 0;
         }
         if (item.isNoLp || String(item.lpn).startsWith('NO-LP')) row.noLpCount += 1;
+        if (isStandaloneNoLp(item)) { row.standaloneNoLp += 1; row.standaloneNoLpQty += item.actualQty ?? 0; }
+        else if (!item.counted) { row.uncountedPallets += 1; row.uncountedRem += item.sysAvailQty || 0; }
         row.sysActual += item.sysActualQty || 0;
         row.sysAlloc += item.sysAllocQty || 0;
         row.sysRem += item.sysAvailQty || 0;
@@ -3900,14 +3919,38 @@
         ...r,
         // Compare counted pallets with their own system qty; uncounted pallets are not "missing".
         varianceVsSys: r.palletsCounted ? r.physCounted - r.countedSys : null,
-        // Report Diff: counted minus remaining (available) qty, counted pallets only.
-        diffVsRem: r.palletsCounted ? r.physCounted - r.countedRem : null,
+        // Report Diff: counted minus remaining (available) qty of the counted pallets.
+        // Pallets counted without an LP label (NO-LP-…) have no system qty of their own:
+        // they are the listed pallets of the same item that could not be scanned, so for
+        // such an item the unscanned pallets' remaining qty is compared too.
+        noLpCoversUncounted: r.standaloneNoLp > 0,
+        // Pallet counts are listed pallets; a No-LP count stands in for an unscanned one.
+        palletsTotal: r.palletsTotal - r.standaloneNoLp,
+        palletsCounted: Math.min(r.palletsCounted, r.palletsTotal - r.standaloneNoLp),
+        diffVsRem: !r.palletsCounted ? null
+          : r.standaloneNoLp > 0 ? r.physCounted - r.countedRem - r.uncountedRem
+          : r.physCounted - r.countedRem,
         locationsStr: Array.from(r.locations).join(', ')
       }));
     }
 
-    // Report Diff = counted qty - remaining (available) qty. Null while not counted.
-    function remDiff(i) { return i.counted ? (i.actualQty ?? 0) - (i.sysAvailQty || 0) : null; }
+    // A pallet counted without an LP label and not linked to a listed pallet (NO-LP-…).
+    function isStandaloneNoLp(i) { return String(i.lpn || '').startsWith('NO-LP'); }
+    // Finds the SKU a No-LP scan means: exact SKU or barcode, else a name that only one SKU has.
+    function resolveNoLpSku(code) {
+      code = String(code || '').trim().toUpperCase();
+      if (!code) return { sku: '' };
+      const listed = state.items.filter(i => !isStandaloneNoLp(i) && i.itemId);
+      const exact = listed.find(i => String(i.itemId).toUpperCase() === code || String(i.barcode || '').toUpperCase() === code);
+      if (exact) return { sku: exact.itemId };
+      const skus = Array.from(new Set(listed.filter(i => String(i.itemName || '').toUpperCase().includes(code)).map(i => i.itemId)));
+      if (skus.length === 1) return { sku: skus[0] };
+      if (skus.length > 1) return { ambiguous: true, skus };
+      return { sku: '' };
+    }
+    // Report Diff = counted qty - remaining (available) qty. Null while not counted, and for
+    // NO-LP pallets (no system qty of their own: they are settled at item level).
+    function remDiff(i) { return i.counted && !isStandaloneNoLp(i) ? (i.actualQty ?? 0) - (i.sysAvailQty || 0) : null; }
     const signedNum = v => v === null || v === undefined ? '--' : `${v > 0 ? '+' : ''}${v}`;
 
     function renderFinalReport() {
@@ -3945,7 +3988,7 @@
           <tr>
             <td class="py-2 px-2.5 font-mono font-bold">${escapeHtml(r.itemId)}</td>
             <td class="py-2 px-2.5">${escapeHtml(r.itemName)}</td>
-            <td class="py-2 px-2 text-center font-mono">${r.palletsCounted}/${r.palletsTotal}</td>
+            <td class="py-2 px-2 text-center font-mono">${r.palletsCounted}/${r.palletsTotal}${r.standaloneNoLp ? `<div class="text-[10px] text-purple-600">${r.standaloneNoLp} No-LP</div>` : ''}</td>
             <td class="py-2 px-2 text-right font-mono">${r.sysActual}</td>
             <td class="py-2 px-2 text-right font-mono">${r.sysAlloc}</td>
             <td class="py-2 px-2 text-right font-mono">${r.sysRem}</td>
@@ -3959,7 +4002,7 @@
         const totDiff = rows.reduce((s, r) => s + (r.diffVsRem || 0), 0);
         tfoot.innerHTML = `
           <tr>
-            <td colspan="3" class="py-2 px-2.5">Grand Total (${rows.length} SKUs) · Diff = counted − remaining, counted pallets only</td>
+            <td colspan="3" class="py-2 px-2.5">Grand Total (${rows.length} SKUs) · Diff = counted − remaining of counted pallets${rows.some(r => r.noLpCoversUncounted) ? '; for items with No-LP counts, unscanned pallets are included' : ''}</td>
             <td class="py-2 px-2 text-right font-mono">${totSys}</td>
             <td class="py-2 px-2 text-right font-mono">${rows.reduce((s, r) => s + r.sysAlloc, 0)}</td>
             <td class="py-2 px-2 text-right font-mono">${rows.reduce((s, r) => s + r.sysRem, 0)}</td>
@@ -3982,8 +4025,11 @@
             <th class="py-2 px-2.5">Status / Notes</th>
           </tr>
         `;
+        const noLpSkus = new Set(state.items.filter(isStandaloneNoLp).map(i => i.itemId));
         tbody.innerHTML = state.items.map(i => {
           const diff = remDiff(i);
+          const noLp = isStandaloneNoLp(i);
+          const coveredByNoLp = !i.counted && !noLp && noLpSkus.has(i.itemId);
           return `
             <tr>
               <td class="py-2 px-2.5 font-mono font-bold">${escapeHtml(i.lpn)}</td>
@@ -3991,10 +4037,12 @@
               <td class="py-2 px-2 font-mono">${escapeHtml(i.actualLocation || i.sysLocation)}</td>
               <td class="py-2 px-2.5"><span class="font-mono font-bold">${escapeHtml(i.itemId)}</span> — ${escapeHtml(i.itemName)}</td>
               <td class="py-2 px-2 text-right font-mono">${i.sysActualQty}</td>
-              <td class="py-2 px-2 text-right font-mono">${i.sysAvailQty ?? 0}</td>
+              <td class="py-2 px-2 text-right font-mono">${noLp ? '--' : (i.sysAvailQty ?? 0)}</td>
               <td class="py-2 px-2 text-right font-mono font-bold">${i.counted ? i.actualQty : '--'}</td>
-              <td class="py-2 px-2 text-right font-mono font-bold ${diff === null ? '' : diff === 0 ? 'text-emerald-600' : 'text-rose-600'}">${diff === null ? '--' : `${diff > 0 ? '+' : ''}${diff}`}</td>
-              <td class="py-2 px-2.5">${!i.counted ? 'Pending'
+              <td class="py-2 px-2 text-right font-mono font-bold ${diff === null ? 'text-slate-400' : diff === 0 ? 'text-emerald-600' : 'text-rose-600'}">${noLp || coveredByNoLp ? 'item' : diff === null ? '--' : `${diff > 0 ? '+' : ''}${diff}`}</td>
+              <td class="py-2 px-2.5">${noLp ? 'Counted without LP · settled at item level'
+                : coveredByNoLp ? 'Not scanned · item has No-LP counts, settled at item level'
+                : !i.counted ? 'Pending'
                 : diff !== 0 ? 'Variance'
                 : (i.actualLocation && i.sysLocation && i.actualLocation !== i.sysLocation) ? 'Location Variance'
                 : 'Matched'}${i.reasonCode ? ` (${escapeHtml(i.reasonCode)})` : ''}</td>
@@ -4004,10 +4052,11 @@
         const totSys = state.items.reduce((s, i) => s + (i.sysActualQty || 0), 0);
         const counted = state.items.filter(i => i.counted);
         const totCnt = counted.reduce((s, i) => s + (i.actualQty ?? 0), 0);
-        const totDiff = counted.reduce((s, i) => s + remDiff(i), 0);
+        // Same total as the item view, so No-LP pallets offset the unscanned pallets of their item.
+        const totDiff = buildItemLevelSummaryRows().reduce((s, r) => s + (r.diffVsRem || 0), 0);
         tfoot.innerHTML = `
           <tr>
-            <td colspan="4" class="py-2 px-2.5">Grand Total (${state.items.length} Pallets) · Diff = counted − remaining, counted pallets only</td>
+            <td colspan="4" class="py-2 px-2.5">Grand Total (${state.items.length} Pallets) · Diff = counted − remaining, by item${noLpSkus.size ? ' (No-LP counts offset unscanned pallets of the same item)' : ''}</td>
             <td class="py-2 px-2 text-right font-mono">${totSys}</td>
             <td class="py-2 px-2 text-right font-mono">${state.items.reduce((s, i) => s + (i.sysAvailQty || 0), 0)}</td>
             <td class="py-2 px-2 text-right font-mono">${totCnt}</td>
@@ -4317,9 +4366,16 @@
         const rawCode = (document.getElementById('nolp-item-input')?.value || '').trim().toUpperCase();
         if (!rawCode) return;
         if (!requireTask('counting')) return;
+        const found = resolveNoLpSku(rawCode);
+        if (found.ambiguous) {
+          showToast(`${found.skus.length} items match "${rawCode}": ${found.skus.slice(0, 5).join(', ')}${found.skus.length > 5 ? '…' : ''}. Scan the barcode or pick the SKU from the list.`, 'warn');
+          return;
+        }
         state.selectedNoLpItemCode = rawCode;
+        state.selectedNoLpSku = found.sku || '';
+        if (found.sku) document.getElementById('nolp-item-input').value = found.sku;
 
-        const matching = state.items.filter(i => i.itemId === rawCode || i.barcode === rawCode || i.itemName.toUpperCase().includes(rawCode));
+        const matching = found.sku ? state.items.filter(i => i.itemId === found.sku && !isStandaloneNoLp(i)) : [];
         const summaryBox = document.getElementById('nolp-sku-summary-box');
         if (matching.length > 0 && summaryBox) {
           const first = matching[0];
@@ -4374,20 +4430,26 @@
           do {
             noLpCode = `NO-LP-${ymd}-${Math.random().toString(36).slice(2, 6).toUpperCase().padEnd(4, '0')}`;
           } while (state.items.some(i => i.lpn === noLpCode));
-          const refItem = state.items.find(i => i.itemId === rawSku || i.barcode === rawSku);
+          const resolved = resolveNoLpSku(rawSku);
+          if (resolved.ambiguous) {
+            showToast(`"${rawSku}" matches ${resolved.skus.length} items. Pick the exact SKU first.`, 'warn');
+            return;
+          }
+          const refItem = resolved.sku ? state.items.find(i => i.itemId === resolved.sku && !isStandaloneNoLp(i)) : null;
+          const task = getActiveTask();
           targetItem = {
             id: `nolp_${Date.now()}`,
             lpn: noLpCode,
             inboundNo: '',
             poNo: '',
-            customerNo: refItem?.customerNo || '',
-            customerName: refItem?.customerName || '',
+            customerNo: refItem?.customerNo || task?.customerNo || '',
+            customerName: refItem?.customerName || task?.customerName || '',
             warehouseId: state.activeWarehouse,
             sysLocation: loc,
             actualLocation: loc,
             itemId: refItem?.itemId || rawSku,
             itemName: refItem?.itemName || rawSku,
-            barcode: rawSku,
+            barcode: refItem?.barcode || rawSku,
             sysActualQty: 0,
             sysAllocQty: 0,
             sysAvailQty: 0,
