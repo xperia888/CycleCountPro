@@ -18,8 +18,8 @@
   </script>
   <script>
     // Startup diagnostics: show any script error on screen (no console on PDAs / Apps Script).
-    window.CCP_VERSION = '2.7.1';
-    window.CCP_BUILD = '2026-12-04.2';
+    window.CCP_VERSION = '2.7.2';
+    window.CCP_BUILD = '2026-12-04.3';
     window.__ccpShowError = function (msg) {
       try {
         var box = document.getElementById('ccp-error-banner');
@@ -156,7 +156,7 @@
         </div>
         <div class="min-w-0 flex-1">
           <div class="flex items-center gap-1.5 flex-wrap">
-            <h1 class="font-extrabold text-xs sm:text-base tracking-tight text-white">CycleCount<span class="text-amber-400">Pro</span> <span class="inline-flex items-center px-1.5 py-0.2 rounded text-[10px] font-mono font-extrabold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 align-middle" title="App version">v2.7.1</span></h1>
+            <h1 class="font-extrabold text-xs sm:text-base tracking-tight text-white">CycleCount<span class="text-amber-400">Pro</span> <span class="inline-flex items-center px-1.5 py-0.2 rounded text-[10px] font-mono font-extrabold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 align-middle" title="App version">v2.7.2</span></h1>
             <select id="header-wh-select" title="Active Warehouse ID (warehouseId)" class="bg-sky-500/20 text-sky-300 font-mono text-[11px] font-extrabold px-1.5 py-0.5 rounded border border-sky-500/40 focus:outline-none max-w-[115px] sm:max-w-none">
               <option value="ONUS-ONT">ONUS-ONT</option>
               <option value="ONUS-Chino">ONUS-Chino</option>
@@ -584,7 +584,7 @@
       </div>
     </div>
   </main>
-  <div class="text-center text-[10px] text-slate-400 py-1 no-print">CycleCount Pro v<span id="ccp-version-label">2.7.1</span> · build <span id="ccp-build-label">2026-12-04.2</span> · Sheet backend <span id="ccp-backend-label">not checked</span></div>
+  <div class="text-center text-[10px] text-slate-400 py-1 no-print">CycleCount Pro v<span id="ccp-version-label">2.7.2</span> · build <span id="ccp-build-label">2026-12-04.3</span> · Sheet backend <span id="ccp-backend-label">not checked</span></div>
 
   <!-- ======================================================================= -->
   <!-- COUNT TASK PICKER: assigned / open tasks, or create your own               -->
@@ -2225,7 +2225,9 @@
         if (task && !state.items.length) state.sourceLabel = `${task.customerNo} (Task ${task.taskId}: pull from WMS)`;
         const ownerInp = document.getElementById('flt-owner-no');
         if (ownerInp && task) ownerInp.value = task.customerNo;
-        state.queryLocationIds = task?.locations
+        // A split part's "Part 2/3: A05 – B02" is a range, not a location list: no WMS
+        // location filter for it (its range is applied to what WMS returns).
+        state.queryLocationIds = task?.locations && !partRange(task)
           ? WmsInventoryApiService.parseMultiTokens(task.locations, [])
           : [];
         saveState();
@@ -2300,6 +2302,19 @@
           return;
         }
         this.activate(task);
+        // A part picked on a device that pulled the whole customer before this fix:
+        // drop the other parts' pallets (only ones not counted here) and use the part's list.
+        const range = partRange(task);
+        let trimmed = 0;
+        if (range && state.items.length) {
+          const keep = state.items.filter(i => i.counted || isStandaloneNoLp(i) || inPartRange(range, i.sysLocation));
+          trimmed = state.items.length - keep.length;
+          if (trimmed) {
+            state.items = keep;
+            saveState();
+            renderAll();
+          }
+        }
         let downloaded = 0;
         if (!state.items.length && stored.length) {
           state.items = itemsFromTaskPallets(stored, task);
@@ -2311,8 +2326,17 @@
         const i = this.tasks.findIndex(t => t.taskId === task.taskId);
         if (i !== -1) this.tasks[i] = task;
         this.renderModal();
+        if (trimmed) this.uploadExpected();
         if (downloaded) {
-          this.feedback(`Picked ${task.customerNo} (${task.taskId}) with its ${downloaded.toLocaleString()} pallets. Close this window and start counting.`, 'success');
+          this.feedback(`Picked ${task.customerNo} (${task.taskId}) with its ${downloaded.toLocaleString()} pallets`
+            + `${range ? ` (${range.from} – ${range.to})` : ''}. Close this window and start counting.`, 'success');
+          return;
+        }
+        if (trimmed) {
+          const inside = state.items.filter(i => inPartRange(range, i.sysLocation)).length;
+          const kept = state.items.length - inside;
+          this.feedback(`Picked ${task.taskId}: kept the ${inside.toLocaleString()} pallets in ${range.from} – ${range.to} and removed ${trimmed.toLocaleString()} that belong to other parts`
+            + `${kept ? ` (${kept} already counted here outside the range stay, so no count is lost)` : ''}.`, 'success');
           return;
         }
         this.feedback(this.carried
@@ -2337,7 +2361,7 @@
           // Make sure the server has this task's pallet list.
           const up = await callServer('startTask', {
             taskId: task.taskId, counter: authSession.username || authSession.displayName,
-            items: state.items.filter(i => !i.draftBlind).map(taskPalletPayload)
+            items: state.items.filter(i => !i.draftBlind && inPartRange(partRange(task), i.sysLocation)).map(taskPalletPayload)
           });
           if (!up?.ok) throw new Error(up?.error || 'Could not share the pallet list');
           const res = await callServer('splitTask', { taskId: task.taskId, parts, counter: counterNames() });
@@ -2446,7 +2470,8 @@
           const res = await callServer('startTask', {
             taskId: task.taskId,
             counter: authSession.username || authSession.displayName,
-            items: state.items.filter(i => !i.draftBlind).map(taskPalletPayload)
+            // A split part shares only the pallets in its location range.
+            items: state.items.filter(i => !i.draftBlind && inPartRange(partRange(task), i.sysLocation)).map(taskPalletPayload)
           });
           if (!res?.ok) throw new Error(res?.error || 'upload failed');
           showToast(`Task ${task.taskId}: ${state.items.length} expected pallets shared with the monitor.`, 'info');
@@ -3529,6 +3554,14 @@
           showToast(`Skipped ${before - newItems.length} rows for other customers (task is ${task.customerNo}).`, 'warn');
         }
       }
+      const range = partRange(task);
+      if (range) {
+        const before = newItems.length;
+        newItems = newItems.filter(item => inPartRange(range, item.sysLocation));
+        if (newItems.length < before) {
+          showToast(`Kept ${newItems.length} pallets in this part (${range.from} – ${range.to}); ${before - newItems.length} belong to the other parts.`, 'info');
+        }
+      }
       if (!newItems.length) return 0;
       if (replace) {
         state.items = newItems;
@@ -4080,6 +4113,27 @@
           : r.physCounted - r.countedRem - r.pairedRem,
         locationsStr: Array.from(r.locations).join(', ')
       }));
+    }
+
+    // ---- Split parts ------------------------------------------------------------
+    // A task made by Split covers a range of locations, stored as "Part 2/3: A05 – B02"
+    // (natural order, A2 before A10, as the server splits). Pallets outside the range
+    // belong to another part, so a WMS pull or import for this part keeps only its range.
+    function locNaturalKey(loc) {
+      return String(loc || '').trim().toUpperCase().replace(/\d+/g, d => d.padStart(10, '0'));
+    }
+    function partRange(task) {
+      const m = String(task?.locations || '').match(/^Part\s+(\d+)\s*\/\s*(\d+):\s*(.+)$/i);
+      if (!m) return null;
+      const span = m[3].split(/\s+[–-]\s+/).map(x => x.trim()).filter(Boolean);
+      if (!span.length || /^no location$/i.test(span[0])) return null;
+      return { part: Number(m[1]), of: Number(m[2]), from: span[0], to: span[span.length - 1],
+        fromKey: locNaturalKey(span[0]), toKey: locNaturalKey(span[span.length - 1]) };
+    }
+    function inPartRange(range, loc) {
+      if (!range) return true;
+      const k = locNaturalKey(loc || '(no location)');
+      return k >= range.fromKey && k <= range.toKey;
     }
 
     // A pallet counted without an LP label and not linked to a listed pallet (NO-LP-…).
