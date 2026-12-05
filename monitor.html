@@ -90,7 +90,7 @@
     .small { font-size: 12px; }
     .spacer { flex: 1; }
     select, input, button { font: inherit; color: inherit; }
-    select, input[type=text], input[type=password] { background: var(--panel2); border: 1px solid var(--line);
+    select, input[type=text], input[type=password], input[type=number] { background: var(--panel2); border: 1px solid var(--line);
       border-radius: 10px; padding: 7px 10px; min-height: 36px; }
     input[type=text]:focus, input[type=password]:focus, select:focus { outline: none; border-color: var(--brand);
       box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.25); }
@@ -137,6 +137,24 @@
     .dot { display: inline-block; width: 9px; height: 9px; border-radius: 99px; margin-right: 6px; vertical-align: middle; }
     .actions { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
     .empty { color: var(--muted); padding: 4px 16px 16px; }
+    /* ---------- Customer count progress (all teams on one customer) ---------- */
+    .cp { border-top: 1px solid var(--row-line); padding: 12px 16px; }
+    .cp-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; }
+    .cp-head .title { font-weight: 800; font-size: 15px; }
+    .cp-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); gap: 8px; margin-top: 10px; }
+    .cp-stat { background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; padding: 6px 10px; min-width: 0; }
+    .cp-stat .l { font-size: 10px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .cp-stat .v { font: 800 18px var(--mono); margin-top: 2px; white-space: nowrap; }
+    .cp-stat .s { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .cp-teams { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+    .cp-team { font-size: 12px; background: var(--panel2); border: 1px solid var(--line); border-radius: 99px; padding: 3px 10px; }
+    .cp-items { margin-top: 10px; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+    .cp-items .toolbar { padding: 8px 10px; background: var(--panel2); }
+    .cp-items .scroll { max-height: 460px; }
+    .cp-items td.pend { font-size: 11px; color: var(--muted); max-width: 260px; }
+    .st-MATCH { color: var(--ok-text); } .st-SHORT, .st-OVER { color: var(--bad-text); font-weight: 800; }
+    .st-IN_PROGRESS { color: var(--accent-text); } .st-NOT_STARTED { color: var(--muted); }
+    .split-row input { width: 70px; }
     .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
     .overlay { position: fixed; inset: 0; background: var(--overlay); display: flex; align-items: center; justify-content: center;
       padding: 16px; z-index: 20; }
@@ -207,7 +225,7 @@
         </svg>
       </div>
       <div class="brand-text">
-        <h1>CycleCount<span>Pro</span> — Monitoring <small id="ver" class="mono" style="font-size:11px;opacity:.7" title="Monitor version / Sheet backend version">v2.6.0</small></h1>
+        <h1>CycleCount<span>Pro</span> — Monitoring <small id="ver" class="mono" style="font-size:11px;opacity:.7" title="Monitor version / Sheet backend version">v2.7.0</small></h1>
         <div class="sub">
           <select id="f-wh" class="wh-chip" title="Warehouse">
             <option value="">All warehouses</option>
@@ -247,6 +265,12 @@
       <button id="assign-btn" class="primary" type="button">+ Add task</button>
     </div>
 
+    <section class="panel" id="cp-panel">
+      <h2>Customer count progress <span class="count" id="cp-count"></span></h2>
+      <div class="small muted" style="padding:0 16px 8px">All teams' tasks for one customer in a warehouse, against the inventory they pulled from WMS or imported. Diff = counted − remaining.</div>
+      <div id="cp-list"></div>
+    </section>
+
     <div class="grid2">
       <section class="panel">
         <h2>Count tasks <span class="count" id="tasks-count"></span></h2>
@@ -263,7 +287,7 @@
       <h2>Variances <span class="count" id="var-count"></span></h2>
       <div class="scroll"><table><thead><tr>
         <th>Time</th><th>Warehouse</th><th>Customer</th><th>Pallet LP</th><th>Item</th>
-        <th class="num">System</th><th class="num">Counted</th><th class="num">Diff</th><th>Location</th><th>Counter</th><th>Reason / notes</th>
+        <th class="num" title="Remaining = on hand − allocated">Remaining</th><th class="num">Counted</th><th class="num" title="Counted − remaining">Diff</th><th>Location</th><th>Counter</th><th>Reason / notes</th>
       </tr></thead><tbody id="variances"></tbody></table></div>
     </section>
 
@@ -389,7 +413,7 @@
     // An older backend does not know the monitor actions and would save each request as a
     // blank count row, so confirm its API version (GET ?health=1) before sending anything.
     var MIN_API_VERSION = 2;
-    var MONITOR_VERSION = '2.6.0';
+    var MONITOR_VERSION = '2.7.0';
     var backendChecked = null;
     var OUTDATED_MSG = 'The Apps Script backend is an older version. In Apps Script, paste the latest Code.gs, '
       + 'then Deploy, Manage deployments, Edit, New version.';
@@ -569,7 +593,8 @@
       checkCompleted(data);
       $('updated').textContent = new Date(data.generatedAt).toLocaleTimeString();
       mon.lastOkAt = Date.now(); mon.syncError = false; renderSync();
-      $('status-line').textContent = $('f-auto').checked ? 'auto-refresh every 30 s' : 'auto-refresh off';
+      $('status-line').textContent = mon.notice && mon.notice.until > Date.now() ? mon.notice.msg
+        : $('f-auto').checked ? 'auto-refresh every 30 s' : 'auto-refresh off';
       var wh = $('f-wh').value;
       var showClosed = $('f-closed').checked;
       var inWh = function (x) { return !wh || String(x.warehouseId).toUpperCase() === wh.toUpperCase(); };
@@ -597,6 +622,7 @@
       $('k-dup').textContent = dups.length;
 
       renderArchiveInfo(data.archive);
+      renderCustomers((data.customers || []).filter(function (g) { return inWh(g) && (showClosed || g.active); }), !!data.customers);
       renderTasks(tasks);
       renderCounters(counters);
       renderVariances(variances);
@@ -646,12 +672,20 @@
         ui.rows[id] = input ? input.value : '';
         if (input && document.activeElement === input) ui.focus = { id: id, pos: input.selectionStart };
       });
+      ui.splits = {};
+      Array.prototype.forEach.call(document.querySelectorAll('#tasks [data-split-row]'), function (row) {
+        if (!row.classList.contains('hidden')) ui.splits[row.getAttribute('data-split-row')] = row.querySelector('input').value;
+      });
       Array.prototype.forEach.call(document.querySelectorAll('#tasks button[data-armed="1"]'), function (b) {
         ui.armed[b.getAttribute('data-id') + '|' + b.getAttribute('data-act')] = Number(b.dataset.until) || 0;
       });
       return ui;
     }
     function restoreTaskUi(ui) {
+      Object.keys(ui.splits || {}).forEach(function (id) {
+        var row = document.querySelector('#tasks [data-split-row="' + CSS.escape(id) + '"]');
+        if (row) { row.classList.remove('hidden'); row.querySelector('input').value = ui.splits[id]; }
+      });
       Object.keys(ui.rows).forEach(function (id) {
         var row = document.querySelector('#tasks [data-row="' + CSS.escape(id) + '"]');
         if (!row) return;
@@ -709,6 +743,7 @@
               (t.noLp ? t.noLp + ' without LP · ' : '') +
               'last count ' + ago(t.lastActivity) + '</div></div>' +
           '<div class="actions">' +
+            (open && t.expected > 1 && !t.counted ? '<button class="tiny" data-act="split" data-id="' + esc(t.taskId) + '" title="Divide the pallet list by location into parts for several teams">Split…</button>' : '') +
             (open ? '<button class="tiny" data-act="reassign" data-id="' + esc(t.taskId) + '">Reassign</button>' +
                     '<button class="tiny" data-act="Completed" data-id="' + esc(t.taskId) + '">Complete</button>' +
                     '<button class="tiny" data-act="Cancelled" data-id="' + esc(t.taskId) + '">Cancel</button>'
@@ -717,6 +752,10 @@
           '<div class="reassign-row hidden" data-row="' + esc(t.taskId) + '" style="grid-column:1/-1">' +
             '<div class="toolbar"><input type="text" placeholder="Counter WMS username (blank = back to pool)" value="' + esc(t.assignedTo) + '" />' +
             '<button class="tiny primary" data-act="save-assign" data-id="' + esc(t.taskId) + '">Save</button></div></div>' +
+          '<div class="split-row hidden" data-split-row="' + esc(t.taskId) + '" style="grid-column:1/-1">' +
+            '<div class="toolbar"><span class="small">Split ' + t.expected + ' pallets by location into</span>' +
+            '<input type="number" min="2" max="20" value="2" /> <span class="small">parts (each goes to the pool for a team)</span>' +
+            '<button class="tiny primary" data-act="do-split" data-id="' + esc(t.taskId) + '">Split</button></div></div>' +
         '</div>';
       }).join('');
     }
@@ -740,7 +779,7 @@
         return '<tr><td class="small">' + clock(v.ts) + '<div class="muted">' + ago(v.ts) + '</div></td>' +
           '<td>' + esc(v.warehouseId) + '</td><td class="mono small">' + esc(v.customerNo) + '</td>' +
           '<td class="mono">' + esc(v.lpn) + '</td><td class="small"><span class="mono">' + esc(v.itemId) + '</span><div class="muted">' + esc(v.itemName) + '</div></td>' +
-          '<td class="num">' + v.sysActual + '</td><td class="num">' + v.counted + '</td>' +
+          '<td class="num">' + (v.noLp ? '—' : v.remaining) + '</td><td class="num">' + v.counted + '</td>' +
           (v.noLp ? '<td class="num muted" title="Counted without an LP label; settled against unscanned pallets of the same item">No LP · ' + v.counted + '</td>'
             : '<td class="num ' + (v.variance > 0 ? 'pos' : v.variance < 0 ? 'neg' : '') + '"><b>' + signed(v.variance) + '</b></td>') +
           '<td class="small mono">' + (locMismatch ? esc(v.sysLocation) + ' → <b>' + esc(v.actualLocation) + '</b>' : esc(v.sysLocation)) + '</td>' +
@@ -782,7 +821,7 @@
       }).catch(function (err) { alertLine('Could not update task: ' + err.message); return false; })
         .then(function (ok) { if (btn) btn.disabled = false; return ok === true; });
     }
-    function alertLine(msg) { $('status-line').textContent = msg; }
+    function alertLine(msg) { mon.notice = { msg: msg, until: Date.now() + 20000 }; $('status-line').textContent = msg; }
 
     function onTaskClick(e) {
       var btn = e.target.closest('button[data-act]');
@@ -792,6 +831,23 @@
       if (act === 'reassign') {
         var row = document.querySelector('[data-row="' + CSS.escape(id) + '"]');
         if (row) row.classList.toggle('hidden');
+        return;
+      }
+      if (act === 'split') {
+        var srow = document.querySelector('[data-split-row="' + CSS.escape(id) + '"]');
+        if (srow) srow.classList.toggle('hidden');
+        return;
+      }
+      if (act === 'do-split') {
+        var n = Number(btn.parentNode.querySelector('input').value);
+        btn.disabled = true;
+        server('monitorSplitTask', { code: mon.code, taskId: id, parts: n }).then(function (res) {
+          if (!res || !res.ok) throw new Error((res && res.error) || 'No reply');
+          alertLine('Split ' + res.original + ' into ' + res.tasks.length + ' parts: ' + res.tasks.map(function (t) { return t.taskId + ' (' + t.expectedPallets + ' pallets)'; }).join(', ') + '. They are in the pool.');
+          refresh();
+        }).catch(function (err) {
+          alertLine(/Unknown action|is not a function/.test(err.message) ? 'Update Code.gs to v2.7.0 to split tasks.' : 'Could not split: ' + err.message);
+        }).then(function () { btn.disabled = false; });
         return;
       }
       if (act === 'save-assign') {
@@ -809,6 +865,156 @@
       }
       btn.dataset.armed = '';
       updateTask(id, { status: act }, btn);
+    }
+
+    // ------------------------------------------------- customer count progress
+    // Summaries come with every refresh; an item report is loaded when opened and
+    // reloaded on each refresh while it stays open.
+    var cpOpen = {};    // key -> { filter, q }
+    var cpItems = {};   // key -> last item report
+    var CP_STATUS = { SHORT: 'Short', OVER: 'Over', IN_PROGRESS: 'Counting', NOT_STARTED: 'Not started', MATCH: 'Match' };
+    function fmtN(n) { return (Number(n) || 0).toLocaleString(); }
+    function cpStat(label, value, sub, cls) {
+      return '<div class="cp-stat"><div class="l">' + label + '</div><div class="v ' + (cls || '') + '">' + value + '</div>' +
+        (sub ? '<div class="s">' + sub + '</div>' : '') + '</div>';
+    }
+    function renderCustomers(groups, supported) {
+      $('cp-count').textContent = '(' + groups.length + ')';
+      if (!supported) { $('cp-list').innerHTML = '<div class="empty">Update Code.gs to v2.7.0 to see customer progress.</div>'; return; }
+      if (!groups.length) { $('cp-list').innerHTML = '<div class="empty">No customer count in progress.</div>'; return; }
+      var focus = document.activeElement && document.activeElement.getAttribute('data-cp-q');
+      var caret = focus ? document.activeElement.selectionStart : 0;
+      $('cp-list').innerHTML = groups.map(function (g) {
+        var s = g.summary;
+        var pct = s.sysPallets ? Math.min(100, Math.round(s.donePallets / s.sysPallets * 100)) : 0;
+        var open = cpOpen[g.key];
+        var noList = g.teams.filter(function (t) { return !t.hasList && (t.status === 'Open' || t.status === 'In Progress'); });
+        return '<div class="cp" data-cp="' + esc(g.key) + '">' +
+          '<div class="cp-head"><span class="title"><span class="mono">' + esc(g.customerNo) + '</span> ' + esc(g.customerName) + '</span>' +
+            '<span class="small muted">' + esc(g.warehouseId) + ' · ' + g.teams.length + ' task' + (g.teams.length > 1 ? 's' : '') +
+            (g.active ? '' : ' · finished') + ' · last count ' + ago(g.lastActivity) +
+            (g.baselineAt ? ' · inventory list from ' + new Date(g.baselineAt).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '') + '</span>' +
+            '<span style="margin-left:auto"></span>' +
+            '<button class="tiny" data-cp-act="toggle" data-key="' + esc(g.key) + '">' + (open ? 'Hide item report' : 'Item report') + '</button></div>' +
+          '<div class="bar" style="margin-top:8px"><div style="width:' + pct + '%"></div></div>' +
+          '<div class="cp-stats">' +
+            cpStat('Pallets', fmtN(s.donePallets) + ' / ' + fmtN(s.sysPallets), pct + '% done' + (s.noLpPallets ? ' · ' + s.noLpPallets + ' No-LP' : '')) +
+            cpStat('Remaining (system)', fmtN(s.remQty), 'on hand ' + fmtN(s.sysQty)) +
+            cpStat('Counted', fmtN(s.countedQty), 'vs ' + fmtN(s.countedRem) + ' remaining') +
+            cpStat('Diff so far', signed(s.diff), 'counted − remaining', s.diff > 0 ? 'pos' : s.diff < 0 ? 'neg' : '') +
+            cpStat('Still to count', fmtN(s.todoRem), 'units remaining') +
+            cpStat('Items', fmtN(s.itemsDone) + ' / ' + fmtN(s.items), s.itemsMatch + ' match · ' + (s.itemsShort + s.itemsOver) + ' off', (s.itemsShort + s.itemsOver) ? 'neg' : '') +
+            cpStat('Exceptions', fmtN(s.extraPallets + s.duplicates + s.locMismatch),
+              s.extraPallets + ' not on list · ' + s.duplicates + ' double · ' + s.locMismatch + ' moved', (s.extraPallets + s.duplicates) ? 'neg' : '') +
+          '</div>' +
+          '<div class="cp-teams">' + g.teams.map(function (t) {
+            return '<span class="cp-team"><b>' + esc(t.assignedTo || (t.status === 'Open' ? 'In pool' : '—')) + '</b> · ' + esc(t.locations || t.taskId) +
+              ' · ' + fmtN(t.counted) + ' counted · <span class="muted">' + esc(t.status) + '</span></span>';
+          }).join('') + '</div>' +
+          (noList.length ? '<div class="small" style="margin-top:6px;color:var(--warn-text)">No inventory list yet for ' + noList.map(function (t) { return esc(t.taskId); }).join(', ') + ': its counts are compared only after that team pulls from WMS or imports.</div>' : '') +
+          (open ? '<div class="cp-items" data-cp-items="' + esc(g.key) + '">' + cpItemsHtml(g.key) + '</div>' : '') +
+        '</div>';
+      }).join('');
+      if (focus) { var el = document.querySelector('[data-cp-q="' + CSS.escape(focus) + '"]'); if (el) { el.focus(); try { el.setSelectionRange(caret, caret); } catch (e) {} } }
+      Object.keys(cpOpen).forEach(function (k) { if (groups.some(function (g) { return g.key === k; })) loadCpItems(k); });
+    }
+    function cpItemsHtml(key) {
+      var o = cpOpen[key] || { filter: 'diff', q: '' };
+      var rep = cpItems[key];
+      var bar = '<div class="toolbar">' +
+        ['diff', 'todo', 'all'].map(function (f) {
+          var label = { diff: 'Differences', todo: 'Not finished', all: 'All items' }[f];
+          return '<button class="tiny ' + (o.filter === f ? 'primary' : '') + '" data-cp-act="filter" data-f="' + f + '" data-key="' + esc(key) + '">' + label + '</button>';
+        }).join('') +
+        '<input type="text" placeholder="Search SKU" data-cp-q="' + esc(key) + '" value="' + esc(o.q) + '" style="width:160px" />' +
+        '<button class="tiny" data-cp-act="csv" data-key="' + esc(key) + '">Export CSV</button>' +
+        '<span class="small muted" data-cp-note="' + esc(key) + '">' + (rep ? 'updated ' + new Date(rep.generatedAt).toLocaleTimeString() : 'Loading…') + '</span></div>';
+      if (!rep) return bar;
+      var rows = cpFilter(rep.group.items, o);
+      return bar + '<div class="scroll"><table><thead><tr><th>SKU</th><th>Status</th><th class="num">Pallets</th>' +
+        '<th class="num">Remaining</th><th class="num">Rem. counted pallets</th><th class="num">Counted</th><th class="num">Diff</th><th>Not counted yet</th></tr></thead><tbody>' +
+        (rows.length ? rows.slice(0, 500).map(function (it) {
+          return '<tr><td><span class="mono"><b>' + esc(it.itemId) + '</b></span><div class="small muted">' + esc(it.itemName) + '</div></td>' +
+            '<td class="st-' + it.status + '">' + CP_STATUS[it.status] + '</td>' +
+            '<td class="num">' + (it.countedPallets + it.pairedPallets) + ' / ' + it.sysPallets +
+              (it.noLpPallets ? '<div class="small muted">' + it.noLpPallets + ' No-LP</div>' : '') +
+              (it.extraPallets ? '<div class="small neg">+' + it.extraPallets + ' not on list</div>' : '') + '</td>' +
+            '<td class="num">' + fmtN(it.remQty) + '</td>' +
+            '<td class="num">' + fmtN(it.countedRem + it.pairedRem) + '</td>' +
+            '<td class="num"><b>' + fmtN(it.countedQty) + '</b></td>' +
+            '<td class="num ' + (it.diff > 0 ? 'pos' : it.diff < 0 ? 'neg' : '') + '"><b>' + (it.diff === null ? '—' : signed(it.diff)) + '</b></td>' +
+            '<td class="pend">' + (it.pending.length ? it.pending.slice(0, 6).map(function (p) { return esc(p.lpn) + ' @ ' + esc(p.loc); }).join(', ') +
+              (it.pending.length > 6 ? ' …' : '') : '') + '</td></tr>';
+        }).join('') : '<tr><td colspan="8" class="muted">Nothing to show for this filter.</td></tr>') +
+        (rows.length > 500 ? '<tr><td colspan="8" class="muted">Showing 500 of ' + rows.length + '. Search or Export CSV for the rest.</td></tr>' : '') +
+        '</tbody></table></div>';
+    }
+    function cpFilter(items, o) {
+      var q = String(o.q || '').trim().toUpperCase();
+      return items.filter(function (it) {
+        if (q && it.itemId.toUpperCase().indexOf(q) === -1 && String(it.itemName).toUpperCase().indexOf(q) === -1) return false;
+        if (o.filter === 'diff') return it.status === 'SHORT' || it.status === 'OVER' || (it.diff !== null && it.diff !== 0) || it.extraPallets > 0;
+        if (o.filter === 'todo') return it.status === 'IN_PROGRESS' || it.status === 'NOT_STARTED';
+        return true;
+      });
+    }
+    function paintCpItems(key) {
+      var box = document.querySelector('[data-cp-items="' + CSS.escape(key) + '"]');
+      if (!box) return;
+      var focus = document.activeElement && document.activeElement.getAttribute('data-cp-q') === key;
+      var caret = focus ? document.activeElement.selectionStart : 0;
+      var scroll = box.querySelector('.scroll'); var top = scroll ? scroll.scrollTop : 0;
+      box.innerHTML = cpItemsHtml(key);
+      var sc = box.querySelector('.scroll'); if (sc) sc.scrollTop = top;
+      if (focus) { var el = box.querySelector('[data-cp-q]'); el.focus(); try { el.setSelectionRange(caret, caret); } catch (e) {} }
+    }
+    function loadCpItems(key) {
+      var parts = key.split('|');
+      server('getCustomerProgress', { code: mon.code, warehouseId: parts[0], customerNo: parts[1] }).then(function (res) {
+        if (!res || !res.ok) throw new Error((res && res.error) || 'No reply');
+        cpItems[key] = res;
+        if (cpOpen[key]) paintCpItems(key);
+      }).catch(function (err) {
+        var n = document.querySelector('[data-cp-note="' + CSS.escape(key) + '"]');
+        if (n) n.textContent = /Unknown action|is not a function/.test(err.message) ? 'Update Code.gs to v2.7.0.' : 'Could not load: ' + err.message;
+      });
+    }
+    function cpCsv(key) {
+      var rep = cpItems[key];
+      if (!rep) return;
+      var g = rep.group;
+      var cell = function (v) { v = v === null || v === undefined ? '' : String(v); return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+      var lines = [['Warehouse', 'Customer No', 'SKU', 'Description', 'Status', 'System pallets', 'Counted pallets', 'No-LP pallets', 'Not on list pallets',
+        'On hand (system)', 'Remaining (system)', 'Remaining of counted pallets', 'Counted qty', 'Diff (counted - remaining)', 'Remaining not counted yet'].join(',')];
+      g.items.forEach(function (it) {
+        lines.push([g.warehouseId, g.customerNo, it.itemId, it.itemName, CP_STATUS[it.status], it.sysPallets, it.countedPallets, it.noLpPallets, it.extraPallets,
+          it.sysQty, it.remQty, it.countedRem + it.pairedRem, it.countedQty, it.diff === null ? '' : it.diff,
+          it.uncountedRem - it.pairedRem].map(cell).join(','));
+      });
+      var blob = new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+      var a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'count-progress_' + g.warehouseId + '_' + g.customerNo + '_' + new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '') + '.csv';
+      document.body.appendChild(a); a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+    }
+    function onCpClick(e) {
+      var b = e.target.closest('[data-cp-act]');
+      if (!b) return;
+      var key = b.getAttribute('data-key');
+      var act = b.getAttribute('data-cp-act');
+      if (act === 'toggle') {
+        if (cpOpen[key]) { delete cpOpen[key]; } else { cpOpen[key] = { filter: 'diff', q: '' }; }
+        if (mon.data) render(mon.data);
+        return;
+      }
+      if (act === 'filter') { cpOpen[key].filter = b.getAttribute('data-f'); paintCpItems(key); return; }
+      if (act === 'csv') cpCsv(key);
+    }
+    function onCpInput(e) {
+      var key = e.target.getAttribute('data-cp-q');
+      if (!key || !cpOpen[key]) return;
+      cpOpen[key].q = e.target.value;
+      paintCpItems(key);
     }
 
     // ---------------------------------------------------------------- archive
@@ -910,6 +1116,8 @@
         showGate('');
       });
       $('tasks').addEventListener('click', onTaskClick);
+      $('cp-list').addEventListener('click', onCpClick);
+      $('cp-list').addEventListener('input', onCpInput);
       $('assign-btn').addEventListener('click', openAssign);
       $('archive-btn').addEventListener('click', runArchive);
       $('theme-btn').addEventListener('click', toggleTheme);

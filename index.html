@@ -18,8 +18,8 @@
   </script>
   <script>
     // Startup diagnostics: show any script error on screen (no console on PDAs / Apps Script).
-    window.CCP_VERSION = '2.6.0';
-    window.CCP_BUILD = '2026-12-03.1';
+    window.CCP_VERSION = '2.7.0';
+    window.CCP_BUILD = '2026-12-04.1';
     window.__ccpShowError = function (msg) {
       try {
         var box = document.getElementById('ccp-error-banner');
@@ -156,7 +156,7 @@
         </div>
         <div class="min-w-0 flex-1">
           <div class="flex items-center gap-1.5 flex-wrap">
-            <h1 class="font-extrabold text-xs sm:text-base tracking-tight text-white">CycleCount<span class="text-amber-400">Pro</span> <span class="inline-flex items-center px-1.5 py-0.2 rounded text-[10px] font-mono font-extrabold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 align-middle" title="App version">v2.6.0</span></h1>
+            <h1 class="font-extrabold text-xs sm:text-base tracking-tight text-white">CycleCount<span class="text-amber-400">Pro</span> <span class="inline-flex items-center px-1.5 py-0.2 rounded text-[10px] font-mono font-extrabold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 align-middle" title="App version">v2.7.0</span></h1>
             <select id="header-wh-select" title="Active Warehouse ID (warehouseId)" class="bg-sky-500/20 text-sky-300 font-mono text-[11px] font-extrabold px-1.5 py-0.5 rounded border border-sky-500/40 focus:outline-none max-w-[115px] sm:max-w-none">
               <option value="ONUS-ONT">ONUS-ONT</option>
               <option value="ONUS-Chino">ONUS-Chino</option>
@@ -584,7 +584,7 @@
       </div>
     </div>
   </main>
-  <div class="text-center text-[10px] text-slate-400 py-1 no-print">CycleCount Pro v<span id="ccp-version-label">2.6.0</span> · build <span id="ccp-build-label">2026-12-03.1</span> · Sheet backend <span id="ccp-backend-label">not checked</span></div>
+  <div class="text-center text-[10px] text-slate-400 py-1 no-print">CycleCount Pro v<span id="ccp-version-label">2.7.0</span> · build <span id="ccp-build-label">2026-12-04.1</span> · Sheet backend <span id="ccp-backend-label">not checked</span></div>
 
   <!-- ======================================================================= -->
   <!-- COUNT TASK PICKER: assigned / open tasks, or create your own               -->
@@ -608,6 +608,12 @@
             <button id="task-leave-btn" type="button" class="px-3 py-1.5 rounded-lg text-xs font-bold bg-slate-100 dark:bg-slate-800 min-h-[34px]">Stop working on task</button>
             <button id="task-release-btn" type="button" class="px-3 py-1.5 rounded-lg text-xs font-bold bg-slate-100 dark:bg-slate-800 min-h-[34px]" title="Unassign yourself so anyone can pick it">Return to pool</button>
           </div>
+          <div id="task-split-box" class="hidden flex flex-wrap items-center gap-2 pt-1 text-xs">
+            <span>Split for several teams: divide the pallets by location into</span>
+            <input id="task-split-parts" type="number" min="2" max="20" value="2" class="w-16 px-2 py-1.5 rounded-lg font-mono bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700" />
+            <span>parts</span>
+            <button id="task-split-btn" type="button" class="px-3 py-1.5 rounded-lg text-xs font-bold bg-sky-600 hover:bg-sky-700 text-white min-h-[34px]">Split into pool</button>
+          </div>
         </div>
 
         <div class="space-y-2">
@@ -624,6 +630,9 @@
             <input id="task-new-customer-no" type="text" placeholder="Customer No. (e.g. ONUS-001)" class="px-2.5 py-2 rounded-lg font-mono text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700" />
             <input id="task-new-customer-name" type="text" placeholder="Customer name (optional)" class="px-2.5 py-2 rounded-lg text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700" />
             <input id="task-new-locations" type="text" placeholder="Locations (optional, comma separated)" class="sm:col-span-2 px-2.5 py-2 rounded-lg font-mono text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700" />
+            <label class="sm:col-span-2 flex flex-wrap items-center gap-2 text-xs text-slate-600 dark:text-slate-300">Split for
+              <input id="task-new-parts" type="number" min="1" max="20" value="1" class="w-16 px-2 py-1.5 rounded-lg font-mono bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700" />
+              team(s) <span class="text-slate-400">(with imported pallets: divided by location, one task per team)</span></label>
           </div>
           <button id="task-create-btn" type="button" class="w-full px-3 py-2 rounded-lg text-xs font-bold bg-slate-900 hover:bg-slate-800 text-white dark:bg-amber-500 dark:hover:bg-amber-400 dark:text-slate-950 min-h-[38px]">Create task</button>
         </div>
@@ -2071,6 +2080,9 @@
         const box = document.getElementById('task-current-box');
         box?.classList.toggle('hidden', !active);
         if (active) document.getElementById('task-current-text').textContent = `${this.describe(active)} (${active.taskId})`;
+        const listed = state.items.filter(i => !i.draftBlind && !isStandaloneNoLp(i));
+        document.getElementById('task-split-box')?.classList.toggle('hidden',
+          !active || listed.length < 2 || state.items.some(i => i.counted));
         const completeBtn = document.getElementById('task-complete-btn');
         if (completeBtn) { completeBtn.dataset.armed = ''; completeBtn.textContent = 'Mark task complete'; }
 
@@ -2231,6 +2243,38 @@
         this.afterCarry();
       },
 
+      // Divide the current task's pallets by location into parts; each part goes to the
+      // pool for another team, and this task is cancelled. Only before counting starts.
+      async split() {
+        const task = getActiveTask();
+        if (!task || !this.requireSignIn()) return;
+        const parts = Math.floor(Number(document.getElementById('task-split-parts')?.value));
+        if (!(parts >= 2 && parts <= 20)) { this.feedback('Split into 2 to 20 parts.', 'error'); return; }
+        if (state.items.some(i => i.counted)) { this.feedback('Counting has started on this device. Split before counting.', 'error'); return; }
+        const btn = document.getElementById('task-split-btn');
+        if (btn) btn.disabled = true;
+        try {
+          // Make sure the server has this task's pallet list.
+          const up = await callServer('startTask', {
+            taskId: task.taskId, counter: authSession.username || authSession.displayName,
+            items: state.items.filter(i => !i.draftBlind).map(taskPalletPayload)
+          });
+          if (!up?.ok) throw new Error(up?.error || 'Could not share the pallet list');
+          const res = await callServer('splitTask', { taskId: task.taskId, parts, counter: counterNames() });
+          if (!res?.ok) throw new Error(res?.error || 'Could not split');
+          const bucket = getWarehouseStorageKey(state.activeWarehouse, task.taskId);
+          this.activate(null);
+          try { localStorage.removeItem(bucket); } catch (e) { /* ignore */ }
+          await this.load();
+          this.feedback(`Split into ${res.tasks.length} tasks in the pool: ${res.tasks.map(t => `${t.locations.replace(/^Part \d+\/\d+: /, '')} (${t.expectedPallets})`).join(' · ')}. Each team presses Pick on one; you can pick one too.`, 'success');
+        } catch (err) {
+          const msg = /Unknown action/.test(err.message) ? 'The Google Sheet backend is older than this app. Update Code.gs and deploy a new version.' : err.message;
+          this.feedback(`Could not split ${task.taskId}: ${msg}`, 'error');
+        } finally {
+          if (btn) btn.disabled = false;
+        }
+      },
+
       // Unassign yourself so anyone can pick the task. This device keeps its data for it.
       async release() {
         const task = getActiveTask();
@@ -2252,6 +2296,7 @@
         const customerNo = (document.getElementById('task-new-customer-no')?.value || '').trim().toUpperCase();
         const customerName = (document.getElementById('task-new-customer-name')?.value || '').trim();
         const locations = (document.getElementById('task-new-locations')?.value || '').trim();
+        const parts = Math.max(1, Math.min(20, Math.floor(Number(document.getElementById('task-new-parts')?.value) || 1)));
         if (!customerNo) { this.feedback('Enter the customer number (e.g. ONUS-001).', 'error'); return; }
         const btn = document.getElementById('task-create-btn');
         if (btn) btn.disabled = true;
@@ -2267,6 +2312,18 @@
             items: carryItems.map(taskPalletPayload)
           });
           if (!res?.ok) throw new Error(res?.error || 'Could not create task');
+          let split = null, splitNote = '';
+          if (parts > 1 && carryItems.length > 1) {
+            try {
+              split = await callServer('splitTask', { taskId: res.task.taskId, parts, counter: counterNames() });
+              if (!split?.ok) throw new Error(split?.error || 'no reply');
+            } catch (err) {
+              split = null;
+              splitNote = ` Could not split it (${err.message}); split it later from Task options.`;
+            }
+          } else if (parts > 1) {
+            splitNote = ' Split needs a pallet list: pick the task, pull from WMS, then use "Split into pool".';
+          }
           if (carryItems.length) {
             state.items = state.items.filter(i => !belongs(i));
             if (!state.items.length) state.importAwaitingTask = false;
@@ -2276,8 +2333,14 @@
           ['task-new-customer-no', 'task-new-customer-name', 'task-new-locations'].forEach(id => {
             const el = document.getElementById(id); if (el) el.value = '';
           });
+          const partsEl = document.getElementById('task-new-parts'); if (partsEl) partsEl.value = '1';
           await this.load();
-          this.feedback(`Task ${res.task.taskId} for ${customerNo} is in the pool${carryItems.length ? ` with ${carryItems.length.toLocaleString()} imported pallets` : ''}. Anyone signed in can pick it; press Pick to count it yourself.`
+          if (split) {
+            this.feedback(`${customerNo} is in the pool as ${split.tasks.length} tasks, one per team: ${split.tasks.map(t => `${t.locations.replace(/^Part \d+\/\d+: /, '')} (${t.expectedPallets})`).join(' · ')}. Each team presses Pick on one.`
+              + (state.importAwaitingTask && state.items.length ? ` ${state.items.length} imported pallets of other customers still wait for a task.` : ''), 'success');
+            return;
+          }
+          this.feedback(splitNote ? `Task ${res.task.taskId} created.${splitNote}` : `Task ${res.task.taskId} for ${customerNo} is in the pool${carryItems.length ? ` with ${carryItems.length.toLocaleString()} imported pallets` : ''}. Anyone signed in can pick it; press Pick to count it yourself.`
             + (state.importAwaitingTask && state.items.length ? ` ${state.items.length} imported pallets of other customers still wait for a task.` : ''), 'success');
         } catch (err) {
           this.feedback(`Could not create task: ${err.message}`, 'error');
@@ -3039,7 +3102,7 @@
     // COMPARE: this device's count (for the active warehouse and task) against
     // another system's item-level report. Per item:
     //   Expected = WMS on-hand + (counted - system) on counted pallets
-    //   (for an item with NO-LP counts, its unscanned pallets count as replaced by them)
+    //   (each NO-LP pallet counts as replacing one unscanned pallet of the same item)
     //   Diff     = Expected - other system on-hand
     // -------------------------------------------------------------------------
     const COMPARE_CODES_KEY = 'ccp_compare_codes_v1';
@@ -3145,12 +3208,13 @@
 
         const cust = n(this.ourCustomer());
         const ours = new Map();
+        const pairedSet = pairNoLpPallets();
         state.items.forEach(i => {
           if (i.draftBlind) return;
           if (cust && i.customerNo && n(i.customerNo) !== cust) return;
           const k = n(i.itemId);
           if (!k) return;
-          const w = ours.get(k) || { wms: 0, booked: 0, pallets: 0, counted: 0, adj: 0, name: '', noLp: 0, uncountedSys: 0 };
+          const w = ours.get(k) || { wms: 0, booked: 0, pallets: 0, counted: 0, adj: 0, name: '', noLp: 0, pairedSys: 0, paired: 0 };
           // A listed pallet confirmed through No-LP keeps its LP and system qty; only a
           // NO-LP-… pallet has no system qty (it stands in for an unscanned listed pallet).
           const standalone = isStandaloneNoLp(i);
@@ -3158,15 +3222,15 @@
           if (i.counted) {
             if (standalone) w.noLp++; else w.counted++;
             w.adj += (Number(i.actualQty) || 0) - (standalone ? 0 : (Number(i.sysActualQty) || 0));
-          } else if (!standalone) w.uncountedSys += Number(i.sysActualQty) || 0;
+          } else if (pairedSet.has(i)) { w.pairedSys += Number(i.sysActualQty) || 0; w.paired++; }
           if (!w.name && i.itemName && n(i.itemName) !== k) w.name = i.itemName;
           ours.set(k, w);
         });
-        // NO-LP pallets replace the item's unscanned pallets: settle them against those.
+        // Each NO-LP pallet replaces one unscanned pallet of the item: settle against it.
         ours.forEach(w => {
-          if (!w.noLp) return;
-          w.adj -= w.uncountedSys;
-          w.counted = Math.min(w.pallets, w.counted + w.noLp);
+          if (!w.paired) return;
+          w.adj -= w.pairedSys;
+          w.counted += w.paired;
         });
 
         const keys = new Set([...other.keys(), ...ours.keys()]);
@@ -3878,6 +3942,7 @@
 
     function buildItemLevelSummaryRows() {
       const map = new Map();
+      const paired = pairNoLpPallets();
       state.items.forEach(item => {
         const key = item.itemId || item.itemName || 'UNKNOWN';
         const row = map.get(key) || {
@@ -3896,11 +3961,14 @@
           standaloneNoLpQty: 0,
           uncountedPallets: 0,
           uncountedRem: 0,
+          pairedPallets: 0,
+          pairedRem: 0,
           locations: new Set()
         };
-        row.palletsTotal += 1;
+        if (!isStandaloneNoLp(item)) row.palletsTotal += 1;
+        if (paired.has(item)) { row.pairedPallets += 1; row.pairedRem += item.sysAvailQty || 0; }
         if (item.counted) {
-          row.palletsCounted += 1;
+          if (!isStandaloneNoLp(item)) row.palletsCounted += 1;
           row.physCounted += item.actualQty ?? 0;
           row.countedSys += item.sysActualQty || 0;
           row.countedRem += item.sysAvailQty || 0;
@@ -3920,22 +3988,44 @@
         // Compare counted pallets with their own system qty; uncounted pallets are not "missing".
         varianceVsSys: r.palletsCounted ? r.physCounted - r.countedSys : null,
         // Report Diff: counted minus remaining (available) qty of the counted pallets.
-        // Pallets counted without an LP label (NO-LP-…) have no system qty of their own:
-        // they are the listed pallets of the same item that could not be scanned, so for
-        // such an item the unscanned pallets' remaining qty is compared too.
+        // A pallet counted without an LP label (NO-LP-…) has no system qty of its own: it
+        // stands in for one unscanned listed pallet of the same item (see pairNoLpPallets),
+        // whose remaining qty it is compared with.
         noLpCoversUncounted: r.standaloneNoLp > 0,
-        // Pallet counts are listed pallets; a No-LP count stands in for an unscanned one.
-        palletsTotal: r.palletsTotal - r.standaloneNoLp,
-        palletsCounted: Math.min(r.palletsCounted, r.palletsTotal - r.standaloneNoLp),
-        diffVsRem: !r.palletsCounted ? null
-          : r.standaloneNoLp > 0 ? r.physCounted - r.countedRem - r.uncountedRem
-          : r.physCounted - r.countedRem,
+        // Pallet counts are listed pallets; a paired No-LP count covers an unscanned one.
+        palletsCounted: r.palletsCounted + r.pairedPallets,
+        diffVsRem: !(r.palletsCounted || r.standaloneNoLp) ? null
+          : r.physCounted - r.countedRem - r.pairedRem,
         locationsStr: Array.from(r.locations).join(', ')
       }));
     }
 
     // A pallet counted without an LP label and not linked to a listed pallet (NO-LP-…).
     function isStandaloneNoLp(i) { return String(i.lpn || '').startsWith('NO-LP'); }
+    // Each NO-LP pallet stands in for one unscanned listed pallet of the same item: one at
+    // the same location if there is one, else the next unscanned one. Returns the set of
+    // unscanned pallets taken this way (same rule as the monitor).
+    function pairNoLpPallets(items = state.items) {
+      const paired = new Set();
+      const noLp = items.filter(i => isStandaloneNoLp(i) && i.counted);
+      if (!noLp.length) return paired;
+      const open = new Map();
+      items.forEach(i => {
+        if (i.counted || isStandaloneNoLp(i) || i.draftBlind) return;
+        const k = i.itemId || '';
+        if (!open.has(k)) open.set(k, []);
+        open.get(k).push(i);
+      });
+      const rest = [];
+      noLp.forEach(n => {
+        const list = open.get(n.itemId || '') || [];
+        const loc = String(n.actualLocation || '').toUpperCase();
+        const at = loc ? list.findIndex(p => String(p.sysLocation || '').toUpperCase() === loc) : -1;
+        if (at !== -1) paired.add(list.splice(at, 1)[0]); else rest.push(n);
+      });
+      rest.forEach(n => { const list = open.get(n.itemId || '') || []; if (list.length) paired.add(list.shift()); });
+      return paired;
+    }
     // Finds the SKU a No-LP scan means: exact SKU or barcode, else a name that only one SKU has.
     function resolveNoLpSku(code) {
       code = String(code || '').trim().toUpperCase();
@@ -4002,7 +4092,7 @@
         const totDiff = rows.reduce((s, r) => s + (r.diffVsRem || 0), 0);
         tfoot.innerHTML = `
           <tr>
-            <td colspan="3" class="py-2 px-2.5">Grand Total (${rows.length} SKUs) · Diff = counted − remaining of counted pallets${rows.some(r => r.noLpCoversUncounted) ? '; for items with No-LP counts, unscanned pallets are included' : ''}</td>
+            <td colspan="3" class="py-2 px-2.5">Grand Total (${rows.length} SKUs) · Diff = counted − remaining of counted pallets${rows.some(r => r.noLpCoversUncounted) ? '; each No-LP pallet is compared with one unscanned pallet of its item' : ''}</td>
             <td class="py-2 px-2 text-right font-mono">${totSys}</td>
             <td class="py-2 px-2 text-right font-mono">${rows.reduce((s, r) => s + r.sysAlloc, 0)}</td>
             <td class="py-2 px-2 text-right font-mono">${rows.reduce((s, r) => s + r.sysRem, 0)}</td>
@@ -4026,10 +4116,11 @@
           </tr>
         `;
         const noLpSkus = new Set(state.items.filter(isStandaloneNoLp).map(i => i.itemId));
+        const pairedSet = pairNoLpPallets();
         tbody.innerHTML = state.items.map(i => {
           const diff = remDiff(i);
           const noLp = isStandaloneNoLp(i);
-          const coveredByNoLp = !i.counted && !noLp && noLpSkus.has(i.itemId);
+          const coveredByNoLp = pairedSet.has(i);
           return `
             <tr>
               <td class="py-2 px-2.5 font-mono font-bold">${escapeHtml(i.lpn)}</td>
@@ -4041,7 +4132,7 @@
               <td class="py-2 px-2 text-right font-mono font-bold">${i.counted ? i.actualQty : '--'}</td>
               <td class="py-2 px-2 text-right font-mono font-bold ${diff === null ? 'text-slate-400' : diff === 0 ? 'text-emerald-600' : 'text-rose-600'}">${noLp || coveredByNoLp ? 'item' : diff === null ? '--' : `${diff > 0 ? '+' : ''}${diff}`}</td>
               <td class="py-2 px-2.5">${noLp ? 'Counted without LP · settled at item level'
-                : coveredByNoLp ? 'Not scanned · item has No-LP counts, settled at item level'
+                : coveredByNoLp ? 'Not scanned · taken as one of the No-LP pallets, settled at item level'
                 : !i.counted ? 'Pending'
                 : diff !== 0 ? 'Variance'
                 : (i.actualLocation && i.sysLocation && i.actualLocation !== i.sysLocation) ? 'Location Variance'
@@ -4056,7 +4147,7 @@
         const totDiff = buildItemLevelSummaryRows().reduce((s, r) => s + (r.diffVsRem || 0), 0);
         tfoot.innerHTML = `
           <tr>
-            <td colspan="4" class="py-2 px-2.5">Grand Total (${state.items.length} Pallets) · Diff = counted − remaining, by item${noLpSkus.size ? ' (No-LP counts offset unscanned pallets of the same item)' : ''}</td>
+            <td colspan="4" class="py-2 px-2.5">Grand Total (${state.items.length} Pallets) · Diff = counted − remaining, by item${noLpSkus.size ? ' (each No-LP pallet offsets one unscanned pallet of its item)' : ''}</td>
             <td class="py-2 px-2 text-right font-mono">${totSys}</td>
             <td class="py-2 px-2 text-right font-mono">${state.items.reduce((s, i) => s + (i.sysAvailQty || 0), 0)}</td>
             <td class="py-2 px-2 text-right font-mono">${totCnt}</td>
@@ -4132,6 +4223,7 @@
       document.getElementById('task-create-btn')?.addEventListener('click', () => TaskService.create());
       document.getElementById('task-complete-btn')?.addEventListener('click', () => TaskService.complete());
       document.getElementById('task-release-btn')?.addEventListener('click', () => TaskService.release());
+      document.getElementById('task-split-btn')?.addEventListener('click', () => TaskService.split());
       document.getElementById('task-leave-btn')?.addEventListener('click', () => {
         TaskService.activate(null);
         TaskService.renderModal();

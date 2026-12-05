@@ -52,7 +52,7 @@ var TASK_TIME_COLS = ['Created At', 'Started At', 'Completed At'];
 // Bumped when the JSON API changes. Clients check it (GET ?health=1) before sending
 // actions, so an outdated deployment is reported instead of misreading requests.
 var API_VERSION = 4;
-var CODE_VERSION = '2.6.0'; // keep in step with the app's version (index.html CCP_VERSION)
+var CODE_VERSION = '2.7.0'; // keep in step with the app's version (index.html CCP_VERSION)
 
 // ---------------------------------------------------------------------------
 // Web app entry points
@@ -81,8 +81,11 @@ var POST_ACTIONS = {
   startTask: function(p) { return startTask(p); },
   claimTask: function(p) { return claimTask(p); },
   releaseTask: function(p) { return releaseTask(p); },
+  splitTask: function(p) { return splitTask(p); },
+  monitorSplitTask: function(p) { return monitorSplitTask(p); },
   completeTask: function(p) { return completeTask(p); },
   getMonitorData: function(p) { return getMonitorData(p); },
+  getCustomerProgress: function(p) { return getCustomerProgress(p); },
   monitorCreateTask: function(p) { return monitorCreateTask(p); },
   monitorUpdateTask: function(p) { return monitorUpdateTask(p); },
   monitorArchive: function(p) { return monitorArchive(p); }
@@ -282,21 +285,36 @@ function releaseTask(params) {
 
 // Replaces a task's stored pallet list. Returns how many pallets were stored.
 function replaceExpected_(ss, t, items) {
+  return replaceExpectedMany_(ss, [{ task: t, items: items }])[0];
+}
+
+// Replaces the stored pallet lists of several tasks in one read and one write.
+// entries: [{ task, items }]; tasks listed in dropTaskIds lose their list.
+function replaceExpectedMany_(ss, entries, dropTaskIds) {
   var expSheet = getOrCreateSheet_(ss, EXPECTED_TAB, EXPECTED_HEADERS);
   var width = EXPECTED_HEADERS.length;
+  var drop = {};
+  entries.forEach(function(e) { drop[e.task.taskId] = true; });
+  (dropTaskIds || []).forEach(function(id) { drop[id] = true; });
   var lastRow = expSheet.getLastRow();
   var keep = [];
   if (lastRow >= 2) {
     keep = expSheet.getRange(2, 1, lastRow - 1, width).getValues()
-      .filter(function(r) { return String(r[0]) !== t.taskId; });
+      .filter(function(r) { return !drop[String(r[0])]; });
     expSheet.getRange(2, 1, lastRow - 1, width).clearContent();
   }
   var now = new Date();
-  var fresh = items.map(function(i) {
-    return [t.taskId, t.warehouseId, i.lpn || '', i.itemId || '', i.itemName || '', i.sysLocation || '',
-      Number(i.sysActualQty || 0), i.customerNo || t.customerNo, now,
-      Number(i.sysAllocQty || 0), Number(i.sysAvailQty || 0), i.customerName || t.customerName || '',
-      i.inboundNo || '', i.poNo || ''];
+  var counts = [];
+  var fresh = [];
+  entries.forEach(function(e) {
+    var t = e.task;
+    counts.push(e.items.length);
+    e.items.forEach(function(i) {
+      fresh.push([t.taskId, t.warehouseId, i.lpn || '', i.itemId || '', i.itemName || '', i.sysLocation || '',
+        Number(i.sysActualQty || 0), i.customerNo || t.customerNo, now,
+        Number(i.sysAllocQty || 0), i.sysAvailQty === null || i.sysAvailQty === undefined || i.sysAvailQty === '' ? '' : Number(i.sysAvailQty),
+        i.customerName || t.customerName || '', i.inboundNo || '', i.poNo || '']);
+    });
   });
   var all = keep.concat(fresh);
   if (all.length) {
@@ -306,7 +324,114 @@ function replaceExpected_(ss, t, items) {
     }));
     expSheet.getRange(2, 9, all.length, 1).setNumberFormat(DATE_TIME_FORMAT);
   }
-  return fresh.length;
+  return counts;
+}
+
+// ---------------------------------------------------------------------------
+// Split a task into parts for several teams. The task's pallet list is divided by
+// location (a location is never split between parts), balanced by pallet count.
+// Each part is a new task in the pool; the original is cancelled. Only before any
+// count was saved for the task.
+// ---------------------------------------------------------------------------
+function splitTask(params) {
+  params = params || {};
+  var me = (Array.isArray(params.counter) ? params.counter : [params.counter]).map(function(v) { return String(v || '').trim(); }).filter(Boolean);
+  if (!me.length) return { ok: false, error: 'Sign in to WMS first.' };
+  return splitTask_(params, me[0], me.map(normName_));
+}
+
+function monitorSplitTask(params) {
+  params = params || {};
+  try { checkMonitorCode_(params.code); }
+  catch (err) { return { ok: false, error: errorMessage_(err), authError: !!(err && err.authError) }; }
+  return splitTask_(params, 'Monitor', null);
+}
+
+function splitTask_(params, by, mine) {
+  return withLock_(function() {
+    var parts = Math.floor(Number(params.parts));
+    if (!(parts >= 2 && parts <= 20)) throw new Error('Split into 2 to 20 parts.');
+    var ss = getSpreadsheet_();
+    var found = findTask_(ss, params.taskId);
+    if (!found) throw new Error('Task ' + params.taskId + ' not found.');
+    var t = found.task;
+    if (OPEN_STATUSES.indexOf(t.status) === -1) throw new Error('Task ' + t.taskId + ' is ' + t.status + '.');
+    if (mine && t.assignedTo && mine.indexOf(normName_(t.assignedTo)) === -1) {
+      throw new Error('This task is picked by ' + t.assignedTo + '. Only they or a supervisor can split it.');
+    }
+    if (taskHasCounts_(ss, t.taskId)) throw new Error('Counts are already saved for ' + t.taskId + '. Split before counting starts.');
+    var items = readExpected_(ss, t.taskId);
+    if (!items.length) throw new Error('Task ' + t.taskId + ' has no pallet list yet. Pull from WMS or import for it first.');
+
+    var chunks = splitByLocation_(items, parts);
+    var entries = chunks.map(function(chunk, i) {
+      var locs = chunk.locations;
+      var task = addTask_(ss, {
+        warehouseId: t.warehouseId, customerNo: t.customerNo, customerName: t.customerName,
+        locations: 'Part ' + (i + 1) + '/' + chunks.length + ': ' + (locs.length ? locs[0] + (locs.length > 1 ? ' – ' + locs[locs.length - 1] : '') : 'no location'),
+        assignedTo: '', status: 'Open', source: t.source || 'Split', createdBy: by,
+        notes: 'Part ' + (i + 1) + ' of ' + chunks.length + ', split from ' + t.taskId
+      });
+      return { task: task, items: chunk.items };
+    });
+    var counts = replaceExpectedMany_(ss, entries, [t.taskId]);
+    entries.forEach(function(e, i) {
+      var f = findTask_(ss, e.task.taskId);
+      writeTaskFields_(f.sheet, f.row, { 'Expected Pallets': counts[i] });
+    });
+    found = findTask_(ss, t.taskId);
+    writeTaskFields_(found.sheet, found.row, {
+      'Status': 'Cancelled', 'Assigned To': '',
+      'Notes': (t.notes ? t.notes + ' · ' : '') + 'Split into ' + entries.map(function(e) { return e.task.taskId; }).join(', ')
+    });
+    SpreadsheetApp.flush();
+    clearMonitorCache_();
+    return { ok: true, original: t.taskId, tasks: entries.map(function(e) { return findTask_(ss, e.task.taskId).task; }) };
+  });
+}
+
+function taskHasCounts_(ss, taskId) {
+  var master = ss.getSheetByName(MASTER_TAB);
+  if (!master || master.getLastRow() < 2 || master.getLastColumn() < COL['Task ID'] + 1) return false;
+  var ids = master.getRange(2, COL['Task ID'] + 1, master.getLastRow() - 1, 1).getValues();
+  for (var i = 0; i < ids.length; i++) if (String(ids[i][0]) === String(taskId)) return true;
+  return false;
+}
+
+// Natural order for locations: A2 before A10.
+function locKey_(loc) {
+  return String(loc || '').toUpperCase().replace(/\d+/g, function(d) { return ('0000000000' + d).slice(-10); });
+}
+
+// Divides pallets into up to `parts` groups of whole locations, in location order,
+// as even in pallet count as the locations allow.
+function splitByLocation_(items, parts) {
+  var byLoc = {};
+  items.forEach(function(i) {
+    var loc = String(i.sysLocation || '').trim() || '(no location)';
+    (byLoc[loc] = byLoc[loc] || []).push(i);
+  });
+  var locs = Object.keys(byLoc).sort(function(a, b) { return locKey_(a) < locKey_(b) ? -1 : locKey_(a) > locKey_(b) ? 1 : 0; });
+  parts = Math.min(parts, locs.length);
+  var chunks = [];
+  var cur = { items: [], locations: [] };
+  var done = 0;
+  locs.forEach(function(loc, idx) {
+    var left = parts - chunks.length;            // parts still to fill, including cur
+    var target = (items.length - done) / left;   // even share of what is left
+    var size = byLoc[loc].length;
+    var locsLeft = locs.length - idx;
+    // Close the current part when adding this location overshoots more than leaving it short,
+    // but keep enough locations for the remaining parts.
+    if (cur.items.length && left > 1 &&
+        (Math.abs(cur.items.length + size - target) > Math.abs(cur.items.length - target) || locsLeft <= left - 1)) {
+      chunks.push(cur); done += cur.items.length; cur = { items: [], locations: [] };
+    }
+    cur.items = cur.items.concat(byLoc[loc]);
+    cur.locations.push(loc);
+  });
+  if (cur.items.length) chunks.push(cur);
+  return chunks;
 }
 
 function readExpected_(ss, taskId) {
@@ -452,9 +577,9 @@ function buildMonitorData_(ss) {
   });
 
   // Expected pallets per task
-  var exp = ss.getSheetByName(EXPECTED_TAB);
-  if (exp && exp.getLastRow() >= 2) {
-    exp.getRange(2, 1, exp.getLastRow() - 1, 3).getValues().forEach(function(r) {
+  var expRows = readExpectedRows_(ss);
+  if (expRows.length) {
+    expRows.forEach(function(r) {
       var t = taskById[String(r[0])];
       if (t) t.expectedLpns[String(r[2]).toUpperCase()] = true;
     });
@@ -477,6 +602,7 @@ function buildMonitorData_(ss) {
   var recent = [];
   var startOfDay = new Date(); startOfDay.setHours(0, 0, 0, 0);
 
+  var allRecs = [];
   rows.forEach(function(r) {
     var rec = {
       ts: toIso_(r[COL['Timestamp']]),
@@ -488,8 +614,12 @@ function buildMonitorData_(ss) {
       itemId: String(r[COL['Item ID']] || ''),
       itemName: String(r[COL['Item Description']] || ''),
       sysActual: Number(r[COL['Sys Actual']] || 0),
+      remaining: Number(r[COL['Remaining']] || 0),
       counted: Number(r[COL['Counted Qty']] || 0),
-      variance: Number(r[COL['Variance']] || 0),
+      // Diff = counted - remaining (as in the report). Rows without Remaining: the sheet's Variance.
+      variance: r[COL['Remaining']] === '' || r[COL['Remaining']] === null || r[COL['Remaining']] === undefined
+        ? Number(r[COL['Variance']] || 0)
+        : Number(r[COL['Counted Qty']] || 0) - Number(r[COL['Remaining']] || 0),
       reason: String(r[COL['Reason']] || ''),
       notes: String(r[COL['Notes']] || ''),
       taskId: String(r[COL['Task ID']] || ''),
@@ -498,6 +628,7 @@ function buildMonitorData_(ss) {
     };
     if (!rec.lpn) return;
     rec.noLp = rec.lpn.indexOf('NO-LP') === 0;
+    allRecs.push(rec);
     latest[rec.taskId + '|' + rec.warehouseId + '|' + rec.lpn] = rec;
 
     var pk = rec.warehouseId + '|' + rec.lpn;
@@ -574,9 +705,248 @@ function buildMonitorData_(ss) {
     variances: variances.slice(0, 300),
     duplicates: duplicates.slice(0, 200),
     recent: recent.slice(0, 40),
+    customers: buildCountGroups_(tasks, allRecs, expRows, null),
     totals: { records: rows.length, varianceCount: variances.length, duplicateCount: duplicates.length },
     archive: lastArchiveInfo_()
   };
+}
+
+// ---------------------------------------------------------------------------
+// Customer count progress: several teams (tasks) count one customer's inventory in
+// a warehouse at the same time. Their tasks form one "customer count":
+//   baseline = the pallet lists the teams pulled from WMS or imported (Task_Expected),
+//              one row per pallet (latest upload wins when teams pulled the same pallet)
+//   counts   = the latest count per pallet across the group's tasks
+// Item Diff = counted - remaining of the counted pallets; for an item with NO-LP pallets
+// (no label, no system qty) the item's unscanned pallets are included, as in the app.
+// ---------------------------------------------------------------------------
+var COUNT_GROUP_DAYS = 14; // tasks of one customer created within this span are one count
+
+function getCustomerProgress(params) {
+  params = params || {};
+  try {
+    checkMonitorCode_(params.code);
+    var key = String(params.warehouseId || '').toUpperCase() + '|' + String(params.customerNo || '').toUpperCase();
+    var cache = CacheService.getScriptCache();
+    var cacheKey = 'cp_' + key.replace(/[^A-Z0-9|_-]/g, '_');
+    var cached = cache.get(cacheKey);
+    if (cached) return JSON.parse(cached);
+
+    var ss = getSpreadsheet_();
+    var tasks = readTasks_(ss);
+    var recs = readAuditRecs_(ss);
+    var groups = buildCountGroups_(tasks, recs, readExpectedRows_(ss), key);
+    var result = groups.length
+      ? { ok: true, generatedAt: new Date().toISOString(), group: groups[0] }
+      : { ok: false, error: 'No count found for ' + key + '.' };
+    try { cache.put(cacheKey, JSON.stringify(result), 20); } catch (e) { /* too large to cache */ }
+    return result;
+  } catch (err) {
+    return { ok: false, error: errorMessage_(err), authError: !!(err && err.authError) };
+  }
+}
+
+function readExpectedRows_(ss) {
+  var exp = ss.getSheetByName(EXPECTED_TAB);
+  if (!exp || exp.getLastRow() < 2) return [];
+  var width = Math.min(EXPECTED_HEADERS.length, exp.getLastColumn());
+  return exp.getRange(2, 1, exp.getLastRow() - 1, width).getValues();
+}
+
+function readAuditRecs_(ss) {
+  var master = ss.getSheetByName(MASTER_TAB);
+  if (!master || master.getLastRow() < 2) return [];
+  var width = Math.min(HEADERS.length, master.getLastColumn());
+  return master.getRange(2, 1, master.getLastRow() - 1, width).getValues().map(function(r) {
+    return {
+      ts: toIso_(r[COL['Timestamp']]),
+      warehouseId: String(r[COL['Warehouse ID']] || ''),
+      auditor: String(r[COL['Auditor']] || ''),
+      lpn: String(r[COL['Pallet LP']] || '').toUpperCase(),
+      sysLocation: String(r[COL['Sys Location']] || ''),
+      actualLocation: String(r[COL['Actual Location']] || ''),
+      itemId: String(r[COL['Item ID']] || ''),
+      itemName: String(r[COL['Item Description']] || ''),
+      sysActual: Number(r[COL['Sys Actual']] || 0),
+      remaining: Number(r[COL['Remaining']] || 0),
+      counted: Number(r[COL['Counted Qty']] || 0),
+      notes: String(r[COL['Notes']] || ''),
+      taskId: String(r[COL['Task ID']] || '')
+    };
+  }).filter(function(r) { return r.lpn; });
+}
+
+// tasks: readTasks_ rows; recs: audit records in sheet order; expRows: Task_Expected values.
+// onlyKey: 'WH|CUSTOMER' to build one group with its item report; null for all summaries.
+function buildCountGroups_(tasks, recs, expRows, onlyKey) {
+  var now = Date.now();
+  var dayMs = 24 * 3600 * 1000;
+  var keyOf = function(t) { return String(t.warehouseId || '').toUpperCase() + '|' + String(t.customerNo || '').toUpperCase(); };
+  var byKey = {};
+  tasks.forEach(function(t) {
+    if (t.status === 'Cancelled' || !t.customerNo) return;
+    var k = keyOf(t);
+    if (onlyKey && k !== onlyKey) return;
+    (byKey[k] = byKey[k] || []).push(t);
+  });
+
+  var taskGroup = {};
+  var groups = [];
+  Object.keys(byKey).forEach(function(k) {
+    var list = byKey[k].slice().sort(function(a, b) { return timeOf_(b.createdAt) - timeOf_(a.createdAt); });
+    var anchor = timeOf_(list[0].createdAt);
+    var inGroup = list.filter(function(t) { return timeOf_(t.createdAt) >= anchor - COUNT_GROUP_DAYS * dayMs; });
+    var active = inGroup.some(function(t) { return OPEN_STATUSES.indexOf(t.status) !== -1; });
+    // Show a finished count for 7 days after its last task closed.
+    var lastClose = Math.max.apply(null, inGroup.map(function(t) { return timeOf_(t.completedAt) || timeOf_(t.createdAt); }));
+    if (!active && !onlyKey && now - lastClose > 7 * dayMs) return;
+    var g = { key: k, warehouseId: list[0].warehouseId, customerNo: list[0].customerNo,
+      customerName: (inGroup.filter(function(t) { return t.customerName; })[0] || {}).customerName || '',
+      active: active, tasks: inGroup, taskIds: {} };
+    inGroup.forEach(function(t) { g.taskIds[t.taskId] = true; taskGroup[t.taskId] = g; });
+    groups.push(g);
+  });
+
+  // Baseline: one row per pallet across the group's pallet lists (latest upload wins).
+  groups.forEach(function(g) { g.baseline = {}; g.lastUpload = 0; });
+  expRows.forEach(function(r) {
+    var g = taskGroup[String(r[0])];
+    if (!g) return;
+    var lpn = String(r[2] || '').toUpperCase();
+    if (!lpn) return;
+    var at = timeOf_(r[8]);
+    var prev = g.baseline[lpn];
+    if (prev && prev.at > at) return;
+    var sysActual = Number(r[6] || 0), alloc = Number(r[9] || 0);
+    var avail = r.length > 10 && r[10] !== '' && r[10] !== null ? Number(r[10]) : sysActual - alloc;
+    g.baseline[lpn] = { lpn: lpn, itemId: String(r[3] || ''), itemName: String(r[4] || ''), loc: String(r[5] || ''),
+      sysActual: sysActual, rem: avail, at: at, taskId: String(r[0]) };
+    if (at > g.lastUpload) g.lastUpload = at;
+  });
+
+  // Counts: latest per pallet across the group's tasks; note pallets counted by 2+ tasks.
+  groups.forEach(function(g) { g.counts = {}; g.countTasks = {}; g.taskStats = {}; g.lastActivity = ''; });
+  recs.forEach(function(rec) {
+    var g = taskGroup[rec.taskId];
+    if (!g) return;
+    g.counts[rec.lpn] = rec;
+    (g.countTasks[rec.lpn] = g.countTasks[rec.lpn] || {})[rec.taskId] = true;
+    if (rec.ts > g.lastActivity) g.lastActivity = rec.ts;
+  });
+
+  return groups.map(function(g) { return summarizeCountGroup_(g, !!onlyKey); })
+    .sort(function(a, b) { return (b.active - a.active) || String(b.lastActivity).localeCompare(String(a.lastActivity)); });
+}
+
+function summarizeCountGroup_(g, withItems) {
+  var items = {};
+  var item = function(id, name) {
+    var k = String(id || '(no item)');
+    var it = items[k] = items[k] || { itemId: k, itemName: '', sysPallets: 0, countedPallets: 0, noLpPallets: 0,
+      extraPallets: 0, sysQty: 0, remQty: 0, countedQty: 0, countedRem: 0, uncountedRem: 0, locMismatch: 0, pending: [],
+      unscanned: [], noLpRecs: [], pairedPallets: 0, pairedRem: 0 };
+    if (!it.itemName && name && name !== k) it.itemName = name;
+    return it;
+  };
+  var taskStats = {};
+  g.tasks.forEach(function(t) { taskStats[t.taskId] = { counted: 0, lastActivity: '' }; });
+
+  Object.keys(g.baseline).forEach(function(lpn) {
+    var b = g.baseline[lpn];
+    var it = item(b.itemId, b.itemName);
+    it.sysPallets++; it.sysQty += b.sysActual; it.remQty += b.rem;
+    var c = g.counts[lpn];
+    if (c) {
+      it.countedPallets++; it.countedQty += c.counted; it.countedRem += b.rem;
+      if (c.actualLocation && b.loc && String(c.actualLocation).toUpperCase() !== String(b.loc).toUpperCase()) it.locMismatch++;
+    } else {
+      it.uncountedRem += b.rem;
+      it.unscanned.push({ lpn: lpn, loc: b.loc, rem: b.rem });
+    }
+  });
+  var duplicates = 0;
+  Object.keys(g.counts).forEach(function(lpn) {
+    var c = g.counts[lpn];
+    if (Object.keys(g.countTasks[lpn]).length > 1) duplicates++;
+    var ts = taskStats[c.taskId];
+    if (ts) { ts.counted++; if (c.ts > ts.lastActivity) ts.lastActivity = c.ts; }
+    if (g.baseline[lpn]) return;
+    var it = item(c.itemId, c.itemName);
+    it.countedQty += c.counted;
+    if (lpn.indexOf('NO-LP') === 0) { it.noLpPallets++; it.noLpRecs.push(c); }
+    else { it.extraPallets++; it.countedRem += c.remaining; } // found, but on no team's list
+  });
+
+  var s = { sysPallets: 0, donePallets: 0, countedPallets: 0, noLpPallets: 0, extraPallets: 0,
+    sysQty: 0, remQty: 0, countedQty: 0, countedRem: 0, todoRem: 0, diff: 0,
+    items: 0, itemsDone: 0, itemsMatch: 0, itemsShort: 0, itemsOver: 0, itemsNotStarted: 0, locMismatch: 0 };
+  var list = Object.keys(items).map(function(k) {
+    var it = items[k];
+    var started = it.countedPallets + it.noLpPallets + it.extraPallets > 0;
+    pairNoLp_(it);
+    var covered = it.countedPallets + it.pairedPallets;
+    var done = it.sysPallets ? covered >= it.sysPallets : started;
+    it.diff = !started ? null : it.countedQty - it.countedRem - it.pairedRem;
+    it.status = !started ? 'NOT_STARTED' : !done ? 'IN_PROGRESS' : it.diff === 0 ? 'MATCH' : it.diff < 0 ? 'SHORT' : 'OVER';
+    s.items++; s.sysPallets += it.sysPallets; s.donePallets += covered; s.countedPallets += it.countedPallets;
+    s.noLpPallets += it.noLpPallets; s.extraPallets += it.extraPallets; s.sysQty += it.sysQty; s.remQty += it.remQty;
+    s.countedQty += it.countedQty; s.countedRem += it.countedRem + it.pairedRem; s.locMismatch += it.locMismatch;
+    if (it.diff !== null) s.diff += it.diff;
+    s.todoRem += it.uncountedRem - it.pairedRem;
+    if (done) s.itemsDone++;
+    if (it.status === 'MATCH') s.itemsMatch++;
+    if (it.status === 'SHORT') s.itemsShort++;
+    if (it.status === 'OVER') s.itemsOver++;
+    if (it.status === 'NOT_STARTED') s.itemsNotStarted++;
+    delete it.unscanned; delete it.noLpRecs;
+    return it;
+  });
+  s.duplicates = duplicates;
+
+  var out = {
+    key: g.key, warehouseId: g.warehouseId, customerNo: g.customerNo, customerName: g.customerName,
+    active: g.active, lastActivity: g.lastActivity,
+    baselineAt: g.lastUpload ? new Date(g.lastUpload).toISOString() : '',
+    teams: g.tasks.map(function(t) {
+      var ts = taskStats[t.taskId] || {};
+      return { taskId: t.taskId, assignedTo: t.assignedTo, status: t.status, locations: t.locations,
+        counted: ts.counted || 0, lastActivity: ts.lastActivity || '', hasList: false };
+    }),
+    summary: s
+  };
+  var withList = {};
+  Object.keys(g.baseline).forEach(function(lpn) { withList[g.baseline[lpn].taskId] = true; });
+  out.teams.forEach(function(t) { t.hasList = !!withList[t.taskId]; });
+  if (withItems) {
+    out.items = list.sort(function(a, b) {
+      var rank = { SHORT: 0, OVER: 1, IN_PROGRESS: 2, NOT_STARTED: 3, MATCH: 4 };
+      return (rank[a.status] - rank[b.status]) || Math.abs(b.diff || 0) - Math.abs(a.diff || 0) || a.itemId.localeCompare(b.itemId);
+    });
+  }
+  return out;
+}
+
+// Each NO-LP pallet (no label, no system qty) stands in for one unscanned listed pallet of
+// the same item: one at the same location if there is one, else the next unscanned one.
+// Their remaining qty is what the No-LP counts are compared with. Fills it.pending with the
+// pallets still to count.
+function pairNoLp_(it) {
+  var left = it.unscanned.slice();
+  var take = function(i) { var p = left.splice(i, 1)[0]; it.pairedPallets++; it.pairedRem += p.rem; };
+  var rest = [];
+  it.noLpRecs.forEach(function(c) {
+    var loc = String(c.actualLocation || '').toUpperCase();
+    var i = loc ? left.findIndex(function(p) { return String(p.loc).toUpperCase() === loc; }) : -1;
+    if (i !== -1) take(i); else rest.push(c);
+  });
+  rest.forEach(function() { if (left.length) take(0); });
+  it.pending = left.slice(0, 40);
+}
+
+function timeOf_(v) {
+  if (!v) return 0;
+  var t = v instanceof Date ? v.getTime() : new Date(v).getTime();
+  return isNaN(t) ? 0 : t;
 }
 
 function checkMonitorCode_(code) {
