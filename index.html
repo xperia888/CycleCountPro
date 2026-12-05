@@ -18,8 +18,8 @@
   </script>
   <script>
     // Startup diagnostics: show any script error on screen (no console on PDAs / Apps Script).
-    window.CCP_VERSION = '2.7.0';
-    window.CCP_BUILD = '2026-12-04.1';
+    window.CCP_VERSION = '2.7.1';
+    window.CCP_BUILD = '2026-12-04.2';
     window.__ccpShowError = function (msg) {
       try {
         var box = document.getElementById('ccp-error-banner');
@@ -156,7 +156,7 @@
         </div>
         <div class="min-w-0 flex-1">
           <div class="flex items-center gap-1.5 flex-wrap">
-            <h1 class="font-extrabold text-xs sm:text-base tracking-tight text-white">CycleCount<span class="text-amber-400">Pro</span> <span class="inline-flex items-center px-1.5 py-0.2 rounded text-[10px] font-mono font-extrabold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 align-middle" title="App version">v2.7.0</span></h1>
+            <h1 class="font-extrabold text-xs sm:text-base tracking-tight text-white">CycleCount<span class="text-amber-400">Pro</span> <span class="inline-flex items-center px-1.5 py-0.2 rounded text-[10px] font-mono font-extrabold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 align-middle" title="App version">v2.7.1</span></h1>
             <select id="header-wh-select" title="Active Warehouse ID (warehouseId)" class="bg-sky-500/20 text-sky-300 font-mono text-[11px] font-extrabold px-1.5 py-0.5 rounded border border-sky-500/40 focus:outline-none max-w-[115px] sm:max-w-none">
               <option value="ONUS-ONT">ONUS-ONT</option>
               <option value="ONUS-Chino">ONUS-Chino</option>
@@ -584,7 +584,7 @@
       </div>
     </div>
   </main>
-  <div class="text-center text-[10px] text-slate-400 py-1 no-print">CycleCount Pro v<span id="ccp-version-label">2.7.0</span> · build <span id="ccp-build-label">2026-12-04.1</span> · Sheet backend <span id="ccp-backend-label">not checked</span></div>
+  <div class="text-center text-[10px] text-slate-400 py-1 no-print">CycleCount Pro v<span id="ccp-version-label">2.7.1</span> · build <span id="ccp-build-label">2026-12-04.2</span> · Sheet backend <span id="ccp-backend-label">not checked</span></div>
 
   <!-- ======================================================================= -->
   <!-- COUNT TASK PICKER: assigned / open tasks, or create your own               -->
@@ -1397,7 +1397,8 @@
       const defaultWarehouse = normalizeWarehouseId(dataObj?.warehouse_id || dataObj?.warehouseId || warehouses[0]) || DEFAULT_WAREHOUSE;
       const displayName = dataObj?.displayName || dataObj?.realName || dataObj?.username || '';
       const account = extractAccountWarehouses(raw, token);
-      return { token, warehouses, defaultWarehouse, displayName, topKeys, account };
+      const expiresIn = Number(raw?.result?.expires_in ?? raw?.data?.expires_in ?? raw?.expires_in ?? 0) || 0;
+      return { token, warehouses, defaultWarehouse, displayName, topKeys, account, expiresIn };
     }
 
     const WmsAuthService = {
@@ -1505,6 +1506,8 @@
         authSession.warehousesFromWms = account.known;
         authSession.loginKeys = result.topKeys || [];
         authSession.archMode = archMode;
+        // WMS says how long the token lasts (seconds); keep a minute's margin.
+        authSession.expiresAt = result.expiresIn > 120 ? Date.now() + (result.expiresIn - 60) * 1000 : 0;
         state.warehouses = [...allowedWarehouses];
         if (!state.warehouses.includes(state.activeWarehouse)) {
           const preferred = normalizeWarehouseId(result.defaultWarehouse);
@@ -1524,6 +1527,7 @@
         saveState();
 
         resetIdleTimer();
+        saveAuthSession();
         renderAll();
         return result;
       },
@@ -1539,8 +1543,10 @@
         authSession.displayName = '';
         authSession.warehouses = [...WAREHOUSES];
         authSession.warehousesFromWms = false;
+        authSession.expiresAt = 0;
         state.warehouses = [...WAREHOUSES];
         if (idleLogoutTimer) clearTimeout(idleLogoutTimer);
+        clearAuthSession();
         renderAll();
       }
     };
@@ -1649,13 +1655,87 @@
       return [authSession.username, authSession.displayName].filter(Boolean);
     }
 
+    // ---- WMS sign-in that survives a page refresh -------------------------------
+    // The session (token, account, warehouses) is kept on this device and restored when
+    // the page reloads. It ends after 60 minutes without use, when the WMS token expires,
+    // when WMS rejects the token, or on Sign out. The password is never stored.
+    const AUTH_SESSION_KEY = 'ccp_wms_session_v1';
+    let lastActivityAt = Date.now();
+    let lastActivitySaved = 0;
+
+    function saveAuthSession() {
+      if (!authSession.token) return;
+      try {
+        localStorage.setItem(AUTH_SESSION_KEY, JSON.stringify({
+          token: authSession.token, username: authSession.username, displayName: authSession.displayName,
+          warehouses: authSession.warehouses, warehousesFromWms: !!authSession.warehousesFromWms,
+          archMode: authSession.archMode, expiresAt: authSession.expiresAt || 0,
+          baseUrl: (document.getElementById('wms-base-url')?.value || '').trim(),
+          lastActivity: lastActivityAt
+        }));
+        lastActivitySaved = Date.now();
+      } catch (e) { /* storage full or blocked: stays signed in until refresh */ }
+    }
+    function clearAuthSession() {
+      try { localStorage.removeItem(AUTH_SESSION_KEY); } catch (e) { /* ignore */ }
+    }
+    // Returns true when a saved sign-in was restored.
+    function restoreAuthSession() {
+      let saved = null;
+      try { saved = JSON.parse(localStorage.getItem(AUTH_SESSION_KEY) || 'null'); } catch (e) { saved = null; }
+      if (!saved || !saved.token) return false;
+      const now = Date.now();
+      const idleFor = now - Number(saved.lastActivity || 0);
+      const savedBase = String(saved.baseUrl || '');
+      const base = (document.getElementById('wms-base-url')?.value || '').trim();
+      if (idleFor > IDLE_LOGOUT_MS || (saved.expiresAt && now >= saved.expiresAt) || (savedBase && base && savedBase !== base)) {
+        clearAuthSession();
+        if (idleFor > IDLE_LOGOUT_MS || (saved.expiresAt && now >= saved.expiresAt)) {
+          setTimeout(() => showToast('Your WMS sign-in expired. Please sign in again.', 'warn'), 300);
+        }
+        return false;
+      }
+      authSession.token = saved.token;
+      authSession.username = saved.username || '';
+      authSession.displayName = saved.displayName || saved.username || '';
+      authSession.warehouses = Array.isArray(saved.warehouses) && saved.warehouses.length ? saved.warehouses : [...WAREHOUSES];
+      authSession.warehousesFromWms = !!saved.warehousesFromWms;
+      authSession.archMode = saved.archMode || 'DIRECT';
+      authSession.expiresAt = Number(saved.expiresAt) || 0;
+      const archSelect = document.getElementById('wms-arch-mode');
+      if (archSelect) archSelect.value = authSession.archMode;
+      state.warehouses = [...authSession.warehouses];
+      if (!state.warehouses.includes(state.activeWarehouse)) activateWarehouse(state.warehouses[0]);
+      authSession.selectedWarehouse = state.activeWarehouse;
+      lastActivityAt = Number(saved.lastActivity) || now;
+      resetIdleTimer();
+      return true;
+    }
+    // Any tap or key press counts as use; saved at most every 30 s.
+    function noteActivity() {
+      if (!authSession.token) return;
+      lastActivityAt = Date.now();
+      resetIdleTimer();
+      if (lastActivityAt - lastActivitySaved > 30000) saveAuthSession();
+    }
+    // WMS rejected the token (expired or signed in elsewhere): sign out cleanly.
+    function handleWmsAuthRejected(status) {
+      if (!(status === 401 || status === 403) || !authSession.token) return false;
+      WmsAuthService.logout();
+      showToast('WMS ended this sign-in (it expired or was used elsewhere). Please sign in again.', 'warn');
+      return true;
+    }
+
     function resetIdleTimer() {
       if (idleLogoutTimer) clearTimeout(idleLogoutTimer);
       if (!authSession.token) return;
+      const idleLeft = Math.max(1000, IDLE_LOGOUT_MS - (Date.now() - lastActivityAt));
+      const tokenLeft = authSession.expiresAt ? Math.max(1000, authSession.expiresAt - Date.now()) : Infinity;
       idleLogoutTimer = setTimeout(() => {
+        const expired = authSession.expiresAt && Date.now() >= authSession.expiresAt;
         WmsAuthService.logout();
-        showToast('WMS session expired after 60 minutes of inactivity.', 'warn');
-      }, IDLE_LOGOUT_MS);
+        showToast(expired ? 'Your WMS sign-in expired. Please sign in again.' : 'WMS session expired after 60 minutes of inactivity.', 'warn');
+      }, Math.min(idleLeft, tokenLeft));
     }
 
     function saveState() {
@@ -2572,6 +2652,7 @@
         let data = null;
         try { data = await res.json(); } catch (e) { /* not JSON */ }
         if (!res.ok || data === null) {
+          if (archMode === 'DIRECT' && handleWmsAuthRejected(res.status)) throw new Error('WMS sign-in ended. Sign in again, then pull again.');
           const err = new Error(data?.message || data?.msg || `WMS query failed (HTTP ${res.status}${data === null ? ', unexpected reply' : ''})`);
           err.httpStatus = res.status;
           throw err;
@@ -2617,6 +2698,7 @@
         const bizErr = data && (data.success === false || data.result?.success === false ||
           (typeof data.code === 'number' && data.code !== 200 && data.code !== 0));
         if (!res.ok || bizErr) {
+          if (handleWmsAuthRejected(res.status)) throw new Error('WMS sign-in ended. Sign in again, then pull again.');
           const why = data?.message || data?.msg || data?.result?.message || `HTTP ${res.status}`;
           const err = new Error(`WMS would not switch this account to ${whId}: ${why}. Check that the account has access to ${whId} in WMS.`);
           err.httpStatus = res.status;
@@ -4191,6 +4273,11 @@
         state.sourceLabel = 'stock_by_inventory Sample';
       }
       loadSavedCredentials();
+      const restored = restoreAuthSession();
+      ['pointerdown', 'keydown'].forEach(ev => document.addEventListener(ev, noteActivity, { passive: true, capture: true }));
+      window.addEventListener('pagehide', saveAuthSession);
+      document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveAuthSession(); });
+      if (restored) updateAuthUi();
       renderAll();
 
       // Sync anything still queued, in this warehouse or the other one.
