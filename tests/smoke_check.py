@@ -23,7 +23,18 @@ def check(name, ok, detail=''):
         failed.append(name)
 
 
+def check_static():
+    # index.html carries its Tailwind CSS prebuilt (tools/build-css.sh); compiling CSS in
+    # the browser (cdn.tailwindcss.com) made the count page slow on old PDAs.
+    html = (REPO / 'index.html').read_text(encoding='utf-8')
+    check('index.html does not load the in-browser Tailwind compiler', 'cdn.tailwindcss.com' not in html)
+    start, end = '/* ccp-tailwind:start */', '/* ccp-tailwind:end */'
+    built = start in html and end in html and (html.index(end) - html.index(start)) > 10000
+    check('index.html has its prebuilt Tailwind CSS (run tools/build-css.sh)', built)
+
+
 async def main():
+    check_static()
     class Quiet(http.server.SimpleHTTPRequestHandler):
         def log_message(self, *a):
             pass
