@@ -230,7 +230,7 @@
         </svg>
       </div>
       <div class="brand-text">
-        <h1>CycleCount<span>Pro</span> — Monitoring <small id="ver" class="mono" style="font-size:11px;opacity:.7" title="Monitor version / Sheet backend version">v2.8.0</small></h1>
+        <h1>CycleCount<span>Pro</span> — Monitoring <small id="ver" class="mono" style="font-size:11px;opacity:.7" title="Monitor version / Sheet backend version">v2.8.1</small></h1>
         <div class="sub">
           <select id="f-wh" class="wh-chip" title="Warehouse">
             <option value="">All warehouses</option>
@@ -458,7 +458,7 @@
     // An older backend does not know the monitor actions and would save each request as a
     // blank count row, so confirm its API version (GET ?health=1) before sending anything.
     var MIN_API_VERSION = 2;
-    var MONITOR_VERSION = '2.8.0';
+    var MONITOR_VERSION = '2.8.1';
     var backendChecked = null;
     var OUTDATED_MSG = 'The Apps Script backend is an older version. In Apps Script, paste the latest Code.gs, '
       + 'then Deploy, Manage deployments, Edit, New version.';

@@ -52,7 +52,7 @@ var TASK_TIME_COLS = ['Created At', 'Started At', 'Completed At'];
 // Bumped when the JSON API changes. Clients check it (GET ?health=1) before sending
 // actions, so an outdated deployment is reported instead of misreading requests.
 var API_VERSION = 4;
-var CODE_VERSION = '2.8.0'; // keep in step with the app's version (index.html CCP_VERSION)
+var CODE_VERSION = '2.8.1'; // keep in step with the app's version (index.html CCP_VERSION)
 
 // ---------------------------------------------------------------------------
 // Web app entry points
@@ -439,6 +439,7 @@ function splitByLocation_(items, parts) {
 }
 
 function readExpected_(ss, taskId) {
+  var seq = {};
   var exp = ss.getSheetByName(EXPECTED_TAB);
   if (!exp || exp.getLastRow() < 2) return [];
   var width = Math.min(EXPECTED_HEADERS.length, Math.max(9, exp.getLastColumn()));
@@ -446,7 +447,7 @@ function readExpected_(ss, taskId) {
     .filter(function(r) { return String(r[0]) === String(taskId); })
     .map(function(r) {
       return {
-        lpn: String(r[2] || ''), itemId: String(r[3] || ''), itemName: String(r[4] || ''),
+        lpn: expLpn_(r, seq), itemId: String(r[3] || ''), itemName: String(r[4] || ''),
         sysLocation: String(r[5] || ''), sysActualQty: Number(r[6] || 0), customerNo: String(r[7] || ''),
         sysAllocQty: Number(r[9] || 0), sysAvailQty: r[10] === '' || r[10] === undefined ? null : Number(r[10]),
         customerName: String(r[11] || ''), inboundNo: String(r[12] || ''), poNo: String(r[13] || '')
@@ -584,10 +585,11 @@ function buildMonitorData_(ss) {
   // Expected pallets per task
   var expRows = readExpectedRows_(ss);
   if (expRows.length) {
+    var seqM = {};
     expRows.forEach(function(r) {
       var t = taskById[String(r[0])];
       if (!t) return;
-      var lpn = String(r[2]).toUpperCase();
+      var lpn = expLpn_(r, seqM);
       if (t.expectedLpns[lpn]) return;
       t.expectedLpns[lpn] = true;
       t.lines.push({ lpn: lpn, itemId: String(r[3] || '').toUpperCase(), w: Math.max(0, Number(r[6]) || 0) });
@@ -745,6 +747,17 @@ function getCustomerProgress(params) {
   }
 }
 
+// A stored list line's LP. Lines saved with a blank Pallet LP (imports without an LP
+// column) each get their own placeholder ROW-n, numbered per task in sheet order, so
+// they are not merged into one line. seq: { taskId: n } shared by one pass over the rows.
+function expLpn_(r, seq) {
+  var lpn = String(r[2] || '').trim().toUpperCase();
+  if (lpn) return lpn;
+  var id = String(r[0]);
+  seq[id] = (seq[id] || 0) + 1;
+  return 'ROW-' + seq[id];
+}
+
 // Imported rows without an LP get a placeholder ROW-n; such a line can't be scanned.
 function isRowLp_(lpn) { return !lpn || /^ROW-\d+$/i.test(String(lpn)); }
 
@@ -841,9 +854,10 @@ function getRecords(params) {
       records.forEach(function(r) { if (r.taskId === t.taskId) byLpn[r.lpn] = r; });
       var pool = {};
       var seen = {};
+      var seqR = {};
       expRows.forEach(function(r) {
         if (String(r[0]) !== t.taskId) return;
-        var lpn = String(r[2] || '').toUpperCase();
+        var lpn = expLpn_(r, seqR);
         if (seen[lpn]) return;
         seen[lpn] = true;
         var line = { taskId: t.taskId, customerNo: t.customerNo, lpn: lpn, itemId: String(r[3] || ''), itemName: String(r[4] || ''),
@@ -993,11 +1007,11 @@ function buildCountGroups_(tasks, recs, expRows, onlyKey) {
 
   // Baseline: one row per pallet across the group's pallet lists (latest upload wins).
   groups.forEach(function(g) { g.baseline = {}; g.lastUpload = 0; });
+  var seqB = {};
   expRows.forEach(function(r) {
     var g = taskGroup[String(r[0])];
     if (!g) return;
-    var lpn = String(r[2] || '').toUpperCase();
-    if (!lpn) return;
+    var lpn = expLpn_(r, seqB);
     lpn = isRowLp_(lpn) ? String(r[0]) + '|' + lpn : lpn; // ROW-n is unique only within its task
     var at = timeOf_(r[8]);
     var prev = g.baseline[lpn];

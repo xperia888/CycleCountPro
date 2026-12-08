@@ -18,8 +18,8 @@
   </script>
   <script>
     // Startup diagnostics: show any script error on screen (no console on PDAs / Apps Script).
-    window.CCP_VERSION = '2.8.0';
-    window.CCP_BUILD = '2026-12-08.1';
+    window.CCP_VERSION = '2.8.1';
+    window.CCP_BUILD = '2026-12-08.2';
     window.__ccpShowError = function (msg) {
       try {
         var box = document.getElementById('ccp-error-banner');
@@ -156,7 +156,7 @@
         </div>
         <div class="min-w-0 flex-1">
           <div class="flex items-center gap-1.5 flex-wrap">
-            <h1 class="font-extrabold text-xs sm:text-base tracking-tight text-white">CycleCount<span class="text-amber-400">Pro</span> <span class="inline-flex items-center px-1.5 py-0.2 rounded text-[10px] font-mono font-extrabold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 align-middle" title="App version">v2.8.0</span></h1>
+            <h1 class="font-extrabold text-xs sm:text-base tracking-tight text-white">CycleCount<span class="text-amber-400">Pro</span> <span class="inline-flex items-center px-1.5 py-0.2 rounded text-[10px] font-mono font-extrabold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 align-middle" title="App version">v2.8.1</span></h1>
             <select id="header-wh-select" title="Active Warehouse ID (warehouseId)" class="bg-sky-500/20 text-sky-300 font-mono text-[11px] font-extrabold px-1.5 py-0.5 rounded border border-sky-500/40 focus:outline-none max-w-[115px] sm:max-w-none">
               <option value="ONUS-ONT">ONUS-ONT</option>
               <option value="ONUS-Chino">ONUS-Chino</option>
@@ -584,7 +584,7 @@
       </div>
     </div>
   </main>
-  <div class="text-center text-[10px] text-slate-400 py-1 no-print">CycleCount Pro v<span id="ccp-version-label">2.8.0</span> · build <span id="ccp-build-label">2026-12-08.1</span> · Sheet backend <span id="ccp-backend-label">not checked</span></div>
+  <div class="text-center text-[10px] text-slate-400 py-1 no-print">CycleCount Pro v<span id="ccp-version-label">2.8.1</span> · build <span id="ccp-build-label">2026-12-08.2</span> · Sheet backend <span id="ccp-backend-label">not checked</span></div>
 
   <!-- ======================================================================= -->
   <!-- COUNT TASK PICKER: assigned / open tasks, or create your own               -->
@@ -3495,7 +3495,8 @@
 
     function normalizeRowsToItems(rows) {
       return (rows || []).map((r, idx) => {
-        const lpn = String(r['pallet_no'] ?? r['Pallet LP'] ?? r['LPN'] ?? r['lpn'] ?? `ROW-${idx + 1}`).trim().toUpperCase();
+        // An empty LP cell counts as no LP: the line gets a placeholder ROW-n.
+        const lpn = (String(r['pallet_no'] ?? r['Pallet LP'] ?? r['LPN'] ?? r['lpn'] ?? '').trim() || `ROW-${idx + 1}`).toUpperCase();
         const sysLoc = String(r['location'] ?? r['loction'] ?? r['Location'] ?? r['Sys Location'] ?? r['storage_code'] ?? '').trim().toUpperCase();
         const itemId = String(r['item ID'] ?? r['Item ID'] ?? r['SKU'] ?? r['product_code'] ?? '').trim().toUpperCase();
         const itemName = String(r['Short Description'] ?? r['Item Description'] ?? r['Item Name'] ?? r['product_name'] ?? itemId).trim();
