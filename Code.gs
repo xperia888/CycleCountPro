@@ -52,7 +52,7 @@ var TASK_TIME_COLS = ['Created At', 'Started At', 'Completed At'];
 // Bumped when the JSON API changes. Clients check it (GET ?health=1) before sending
 // actions, so an outdated deployment is reported instead of misreading requests.
 var API_VERSION = 4;
-var CODE_VERSION = '2.7.3'; // keep in step with the app's version (index.html CCP_VERSION)
+var CODE_VERSION = '2.8.0'; // keep in step with the app's version (index.html CCP_VERSION)
 
 // ---------------------------------------------------------------------------
 // Web app entry points
@@ -87,6 +87,8 @@ var POST_ACTIONS = {
   getMonitorData: function(p) { return getMonitorData(p); },
   getCustomerProgress: function(p) { return getCustomerProgress(p); },
   getTaskRecords: function(p) { return getTaskRecords(p); },
+  getRecords: function(p) { return getRecords(p); },
+  getActivity: function(p) { return getActivity(p); },
   getCountRecords: function(p) { return getCountRecords(p); },
   monitorCreateTask: function(p) { return monitorCreateTask(p); },
   monitorUpdateTask: function(p) { return monitorUpdateTask(p); },
@@ -575,6 +577,7 @@ function buildMonitorData_(ss) {
     t.expected = Number(t.expectedPallets || 0);
     t.counted = 0; t.countedExpected = 0; t.extra = 0; t.noLp = 0; t.noLpUnits = 0; t.noLpStandalone = 0;
     t.variances = 0; t.netUnits = 0; t.lastActivity = ''; t.counters = {};
+    t.lines = []; t.latestByLpn = {};
     taskById[t.taskId] = t;
   });
 
@@ -583,7 +586,11 @@ function buildMonitorData_(ss) {
   if (expRows.length) {
     expRows.forEach(function(r) {
       var t = taskById[String(r[0])];
-      if (t) t.expectedLpns[String(r[2]).toUpperCase()] = true;
+      if (!t) return;
+      var lpn = String(r[2]).toUpperCase();
+      if (t.expectedLpns[lpn]) return;
+      t.expectedLpns[lpn] = true;
+      t.lines.push({ lpn: lpn, itemId: String(r[3] || '').toUpperCase(), w: Math.max(0, Number(r[6]) || 0) });
     });
     tasks.forEach(function(t) {
       var n = Object.keys(t.expectedLpns).length;
@@ -612,14 +619,15 @@ function buildMonitorData_(ss) {
     allRecs.push(rec);
     latest[rec.taskId + '|' + rec.warehouseId + '|' + rec.lpn] = rec;
 
-    var pk = rec.warehouseId + '|' + rec.lpn;
+    var pk = rec.warehouseId + '|' + (isRowLp_(rec.lpn) ? rec.taskId + '|' : '') + rec.lpn;
     var p = perPallet[pk] = perPallet[pk] || { warehouseId: rec.warehouseId, lpn: rec.lpn, itemId: rec.itemId, tasks: {}, auditors: {}, counts: [] };
     p.tasks[rec.taskId || '(no task)'] = true;
     p.auditors[rec.auditor || '(unknown)'] = true;
     p.counts.push({ auditor: rec.auditor, taskId: rec.taskId, counted: rec.counted, ts: rec.ts });
 
     var c = counters[rec.auditor || '(unknown)'] = counters[rec.auditor || '(unknown)'] ||
-      { name: rec.auditor || '(unknown)', lastActivity: '', countsToday: 0, warehouseId: '', taskId: '', customerNo: '' };
+      { name: rec.auditor || '(unknown)', lastActivity: '', countsToday: 0, countsTotal: 0, warehouseId: '', taskId: '', customerNo: '' };
+    c.countsTotal++;
     if (!c.lastActivity || rec.ts > c.lastActivity) {
       c.lastActivity = rec.ts; c.warehouseId = rec.warehouseId; c.taskId = rec.taskId; c.customerNo = rec.customerNo;
     }
@@ -637,6 +645,7 @@ function buildMonitorData_(ss) {
     var standaloneNoLp = rec.lpn.indexOf('NO-LP') === 0;
     rec.noLp = standaloneNoLp;
     if (t) {
+      t.latestByLpn[rec.lpn] = rec;
       t.counted++;
       if (t.expectedLpns[rec.lpn]) t.countedExpected++; else if (!standaloneNoLp) t.extra++;
       // Counted without an LP label: a new NO-LP-… pallet, or a listed pallet verified by item.
@@ -652,6 +661,10 @@ function buildMonitorData_(ss) {
     if (standaloneNoLp || rec.variance !== 0 || locMismatch) variances.push(rec);
   });
   variances.sort(function(a, b) { return a.ts < b.ts ? 1 : -1; });
+  tasks.forEach(function(t) {
+    var p = taskProgress_(t.lines, t.latestByLpn, t.expected, t.countedExpected + t.noLpStandalone);
+    t.progressMode = p.mode; t.progressDone = p.done; t.progressTotal = p.total; t.progressPct = p.pct;
+  });
 
   var duplicates = [];
   Object.keys(perPallet).forEach(function(k) {
@@ -672,6 +685,7 @@ function buildMonitorData_(ss) {
       createdAt: t.createdAt, startedAt: t.startedAt, completedAt: t.completedAt, completedBy: t.completedBy,
       expected: t.expected, counted: t.counted, countedExpected: t.countedExpected, extra: t.extra,
       noLp: t.noLp, noLpUnits: t.noLpUnits, noLpStandalone: t.noLpStandalone,
+      progressMode: t.progressMode, progressDone: t.progressDone, progressTotal: t.progressTotal, progressPct: t.progressPct,
       variances: t.variances, netUnits: t.netUnits, lastActivity: t.lastActivity,
       counters: Object.keys(t.counters).filter(Boolean)
     };
@@ -687,7 +701,8 @@ function buildMonitorData_(ss) {
     // record list is loaded on demand (getTaskRecords).
     variances: variances.slice(0, 500),
     duplicates: duplicates.slice(0, 200),
-    recent: recent.slice(0, 40),
+    // Records of the last 36 hours (the screen keeps today's); older ones: getActivity.
+    recent: recent.filter(function(r) { return r.ts && now - new Date(r.ts).getTime() < 36 * 3600 * 1000; }).slice(0, 600),
     customers: buildCountGroups_(tasks, allRecs, expRows, null),
     totals: { records: rows.length, varianceCount: variances.length, duplicateCount: duplicates.length,
       varianceByWh: variances.reduce(function(m, v) { m[v.warehouseId] = (m[v.warehouseId] || 0) + 1; return m; }, {}) },
@@ -730,33 +745,140 @@ function getCustomerProgress(params) {
   }
 }
 
-// Every pallet counted for one task (latest count per pallet), newest first, plus the
-// task's listed pallets not counted yet. Read-only.
-function getTaskRecords(params) {
+// Imported rows without an LP get a placeholder ROW-n; such a line can't be scanned.
+function isRowLp_(lpn) { return !lpn || /^ROW-\d+$/i.test(String(lpn)); }
+
+// Progress of a task (same rule as the app's countProgress):
+// - lines with an LP are done when counted (+ NO-LP pallets that stand in for them);
+// - lines without an LP (ROW-n) are tracked by quantity per item: counted qty of that item
+//   without an LP (ROW-n or NO-LP-... records) against the on-hand qty of its no-LP lines.
+// A list with any no-LP line is measured in units (on-hand qty), else in pallets.
+// lines: [{ lpn, itemId, w }]; latestByLpn: { lpn: rec }.
+function taskProgress_(lines, latestByLpn, expectedPallets, donePallets) {
+  var hasRow = lines.some(function(l) { return isRowLp_(l.lpn); });
+  if (!hasRow) {
+    var total = expectedPallets || lines.length;
+    var done = Math.min(donePallets, total);
+    return { mode: 'pallets', done: done, total: total, pct: total ? Math.round(done / total * 100) : 0 };
+  }
+  var unitsTotal = 0, unitsDone = 0, pool = {};
+  lines.forEach(function(l) {
+    unitsTotal += l.w;
+    if (isRowLp_(l.lpn)) {
+      var p = pool[l.itemId] = pool[l.itemId] || { need: 0, got: 0 };
+      p.need += l.w;
+    } else if (latestByLpn[l.lpn]) unitsDone += l.w;
+  });
+  Object.keys(latestByLpn).forEach(function(lpn) {
+    var r = latestByLpn[lpn];
+    if (!(isRowLp_(lpn) || lpn.indexOf('NO-LP') === 0)) return;
+    var p = pool[String(r.itemId || '').toUpperCase()];
+    if (p) p.got += r.counted;
+  });
+  Object.keys(pool).forEach(function(k) { unitsDone += Math.min(pool[k].got, pool[k].need); });
+  if (!unitsTotal) return taskProgress_([], latestByLpn, expectedPallets || lines.length, donePallets);
+  return { mode: 'units', done: unitsDone, total: unitsTotal, pct: Math.round(unitsDone / unitsTotal * 100) };
+}
+
+// Count history before a time, newest first, optionally for one counter (name contains)
+// and one warehouse. Pages with `before`. Read-only.
+function getActivity(params) {
+  params = params || {};
+  try {
+    checkMonitorCode_(params.code);
+    var before = params.before ? new Date(params.before).getTime() : Date.now();
+    var q = String(params.counter || '').trim().toLowerCase();
+    var wh = String(params.warehouseId || '').toUpperCase();
+    var limit = Math.min(500, Math.max(1, Number(params.limit) || 200));
+    var recs = readAuditRecs_(getSpreadsheet_()).filter(function(r) {
+      var t = r.ts ? new Date(r.ts).getTime() : 0;
+      return t && t < before && (!wh || r.warehouseId.toUpperCase() === wh) && (!q || r.auditor.toLowerCase().indexOf(q) !== -1);
+    }).sort(function(a, b) { return a.ts < b.ts ? 1 : -1; });
+    return { ok: true, records: recs.slice(0, limit), more: recs.length > limit, total: recs.length };
+  } catch (err) {
+    return { ok: false, error: errorMessage_(err), authError: !!(err && err.authError) };
+  }
+}
+
+// Records of one task, or of several (taskIds), latest count per pallet, newest first,
+// plus what is not counted yet. Read-only.
+function getRecords(params) {
   params = params || {};
   try {
     checkMonitorCode_(params.code);
     var ss = getSpreadsheet_();
-    var found = findTask_(ss, params.taskId);
-    if (!found) return { ok: false, error: 'Task ' + params.taskId + ' not found.' };
-    var latest = {}, history = {};
+    var ids = (params.taskIds || (params.taskId ? [params.taskId] : [])).map(String);
+    var want = {};
+    ids.forEach(function(id) { want[id] = true; });
+    var tasks = readTasks_(ss).filter(function(t) { return want[t.taskId]; });
+    var latest = {}, history = {}, palletTasks = {}, palletCounters = {};
     readAuditRecs_(ss).forEach(function(rec) {
-      if (rec.taskId !== String(params.taskId)) return;
+      if (!want[rec.taskId]) return;
       rec.noLp = rec.lpn.indexOf('NO-LP') === 0;
-      latest[rec.lpn] = rec;
-      history[rec.lpn] = (history[rec.lpn] || 0) + 1;
+      var k = rec.taskId + '|' + rec.lpn;
+      latest[k] = rec;
+      history[k] = (history[k] || 0) + 1;
+      var pk = rec.warehouseId + '|' + (isRowLp_(rec.lpn) ? rec.taskId + '|' : '') + rec.lpn;
+      (palletTasks[pk] = palletTasks[pk] || {})[rec.taskId] = true;
+      (palletCounters[pk] = palletCounters[pk] || {})[rec.auditor] = true;
     });
-    var records = Object.keys(latest).map(function(k) { var r = latest[k]; r.times = history[k]; return r; })
-      .sort(function(a, b) { return a.ts < b.ts ? 1 : -1; });
-    var notCounted = readExpected_(ss, params.taskId).filter(function(p) { return !latest[String(p.lpn).toUpperCase()]; })
-      .map(function(p) {
-        return { lpn: p.lpn, itemId: p.itemId, itemName: p.itemName, sysLocation: p.sysLocation,
-          remaining: p.sysAvailQty === null ? p.sysActualQty - (p.sysAllocQty || 0) : p.sysAvailQty };
+    var records = Object.keys(latest).map(function(k) {
+      var r = latest[k];
+      var pk = r.warehouseId + '|' + (isRowLp_(r.lpn) ? r.taskId + '|' : '') + r.lpn;
+      r.times = history[k];
+      // Double = the pallet was counted in two tasks or by two counters (same as the
+      // Doubles card); a recount by the same counter is shown as "counted 2x" only.
+      r.double = Object.keys(palletTasks[pk]).length > 1 || Object.keys(palletCounters[pk]).length > 1;
+      return r;
+    }).sort(function(a, b) { return a.ts < b.ts ? 1 : -1; });
+
+    // Not counted yet: listed pallets with an LP, and per item the quantity of no-LP lines
+    // not covered by counts of that item without an LP.
+    var notCounted = [];
+    var expRows = readExpectedRows_(ss);
+    tasks.forEach(function(t) {
+      var byLpn = {};
+      records.forEach(function(r) { if (r.taskId === t.taskId) byLpn[r.lpn] = r; });
+      var pool = {};
+      var seen = {};
+      expRows.forEach(function(r) {
+        if (String(r[0]) !== t.taskId) return;
+        var lpn = String(r[2] || '').toUpperCase();
+        if (seen[lpn]) return;
+        seen[lpn] = true;
+        var line = { taskId: t.taskId, customerNo: t.customerNo, lpn: lpn, itemId: String(r[3] || ''), itemName: String(r[4] || ''),
+          sysLocation: String(r[5] || ''), onHand: Number(r[6]) || 0,
+          remaining: r.length > 10 && r[10] !== '' && r[10] !== null ? Number(r[10]) : (Number(r[6]) || 0) - (Number(r[9]) || 0) };
+        if (isRowLp_(lpn)) {
+          var k = line.itemId.toUpperCase();
+          var p = pool[k] = pool[k] || { item: line, need: 0, got: 0, locs: {} };
+          p.need += line.onHand; p.locs[line.sysLocation] = true;
+        } else if (!byLpn[lpn]) notCounted.push(line);
       });
-    return { ok: true, generatedAt: new Date().toISOString(), task: found.task, records: records, notCounted: notCounted };
+      Object.keys(byLpn).forEach(function(lpn) {
+        var r = byLpn[lpn];
+        if (!(isRowLp_(lpn) || r.noLp)) return;
+        var p = pool[String(r.itemId || '').toUpperCase()];
+        if (p) p.got += r.counted;
+      });
+      Object.keys(pool).forEach(function(k) {
+        var p = pool[k];
+        if (p.got >= p.need) return;
+        notCounted.push({ taskId: t.taskId, customerNo: t.customerNo, lpn: '(no LP)', itemId: p.item.itemId, itemName: p.item.itemName,
+          sysLocation: Object.keys(p.locs).filter(Boolean).slice(0, 6).join(', '), onHand: p.need, remaining: p.need - p.got, byQty: true });
+      });
+    });
+    return { ok: true, generatedAt: new Date().toISOString(), tasks: tasks, task: tasks[0] || null, records: records, notCounted: notCounted };
   } catch (err) {
     return { ok: false, error: errorMessage_(err), authError: !!(err && err.authError) };
   }
+}
+
+// Every pallet counted for one task (latest count per pallet), newest first, plus the
+// task's listed pallets not counted yet. Read-only. (v2.7.3 name; same as getRecords.)
+function getTaskRecords(params) {
+  params = params || {};
+  return getRecords({ code: params.code, taskIds: [params.taskId] });
 }
 
 // Counted records for the export on the monitor: one warehouse (or all), optionally one
@@ -876,12 +998,13 @@ function buildCountGroups_(tasks, recs, expRows, onlyKey) {
     if (!g) return;
     var lpn = String(r[2] || '').toUpperCase();
     if (!lpn) return;
+    lpn = isRowLp_(lpn) ? String(r[0]) + '|' + lpn : lpn; // ROW-n is unique only within its task
     var at = timeOf_(r[8]);
     var prev = g.baseline[lpn];
     if (prev && prev.at > at) return;
     var sysActual = Number(r[6] || 0), alloc = Number(r[9] || 0);
     var avail = r.length > 10 && r[10] !== '' && r[10] !== null ? Number(r[10]) : sysActual - alloc;
-    g.baseline[lpn] = { lpn: lpn, itemId: String(r[3] || ''), itemName: String(r[4] || ''), loc: String(r[5] || ''),
+    g.baseline[lpn] = { lpn: lpn, row: lpn.indexOf('|') !== -1, itemId: String(r[3] || ''), itemName: String(r[4] || ''), loc: String(r[5] || ''),
       sysActual: sysActual, rem: avail, at: at, taskId: String(r[0]) };
     if (at > g.lastUpload) g.lastUpload = at;
   });
@@ -891,8 +1014,9 @@ function buildCountGroups_(tasks, recs, expRows, onlyKey) {
   recs.forEach(function(rec) {
     var g = taskGroup[rec.taskId];
     if (!g) return;
-    g.counts[rec.lpn] = rec;
-    (g.countTasks[rec.lpn] = g.countTasks[rec.lpn] || {})[rec.taskId] = true;
+    var key = isRowLp_(rec.lpn) ? rec.taskId + '|' + rec.lpn : rec.lpn;
+    g.counts[key] = rec;
+    (g.countTasks[key] = g.countTasks[key] || {})[rec.taskId] = true;
     if (rec.ts > g.lastActivity) g.lastActivity = rec.ts;
   });
 
@@ -906,7 +1030,8 @@ function summarizeCountGroup_(g, withItems) {
     var k = String(id || '(no item)');
     var it = items[k] = items[k] || { itemId: k, itemName: '', sysPallets: 0, countedPallets: 0, noLpPallets: 0,
       extraPallets: 0, sysQty: 0, remQty: 0, countedQty: 0, countedRem: 0, uncountedRem: 0, locMismatch: 0, pending: [],
-      unscanned: [], noLpRecs: [], pairedPallets: 0, pairedRem: 0 };
+      unscanned: [], noLpRecs: [], pairedPallets: 0, pairedRem: 0,
+      lpW: 0, lpDoneW: 0, rowW: 0, rowGot: 0, rowRem: 0, rowLines: 0, rowLocs: {} };
     if (!it.itemName && name && name !== k) it.itemName = name;
     return it;
   };
@@ -918,6 +1043,14 @@ function summarizeCountGroup_(g, withItems) {
     var it = item(b.itemId, b.itemName);
     it.sysPallets++; it.sysQty += b.sysActual; it.remQty += b.rem;
     var c = g.counts[lpn];
+    var w = Math.max(0, b.sysActual);
+    if (b.row) {
+      // A line without an LP: tracked by quantity per item (see below), not as a pallet.
+      it.rowW += w; it.rowRem += b.rem; it.rowLines++; it.rowLocs[b.loc] = true;
+      if (c) { it.rowGot += c.counted; it.countedQty += c.counted; }
+      return;
+    }
+    it.lpW += w; if (c) it.lpDoneW += w;
     if (c) {
       it.countedPallets++; it.countedQty += c.counted; it.countedRem += b.rem;
       if (c.actualLocation && b.loc && String(c.actualLocation).toUpperCase() !== String(b.loc).toUpperCase()) it.locMismatch++;
@@ -935,35 +1068,65 @@ function summarizeCountGroup_(g, withItems) {
     if (g.baseline[lpn]) return;
     var it = item(c.itemId, c.itemName);
     it.countedQty += c.counted;
-    if (lpn.indexOf('NO-LP') === 0) { it.noLpPallets++; it.noLpRecs.push(c); }
+    if (lpn.indexOf('NO-LP') === 0) {
+      it.noLpPallets++;
+      // Counts without an LP fill the item's no-LP lines first; else they stand in for
+      // unscanned pallets of the item.
+      if (it.rowW > 0) it.rowGot += c.counted; else it.noLpRecs.push(c);
+    }
     else { it.extraPallets++; it.countedRem += c.remaining; } // found, but on no team's list
   });
 
   var s = { sysPallets: 0, donePallets: 0, countedPallets: 0, noLpPallets: 0, extraPallets: 0,
-    sysQty: 0, remQty: 0, countedQty: 0, countedRem: 0, todoRem: 0, diff: 0,
+    sysQty: 0, remQty: 0, countedQty: 0, countedRem: 0, todoRem: 0, diff: 0, unitsTotal: 0, unitsDone: 0, rowLines: 0,
     items: 0, itemsDone: 0, itemsMatch: 0, itemsShort: 0, itemsOver: 0, itemsNotStarted: 0, locMismatch: 0 };
   var list = Object.keys(items).map(function(k) {
     var it = items[k];
-    var started = it.countedPallets + it.noLpPallets + it.extraPallets > 0;
+    var started = it.countedPallets + it.noLpPallets + it.extraPallets + it.rowGot > 0;
     pairNoLp_(it);
+    // Lines without an LP: the share of them covered by quantity counted (on-hand basis);
+    // their remaining qty counts in that share, so a part-way count shows no false short.
+    var rowFrac = it.rowW > 0 ? Math.min(1, it.rowGot / it.rowW) : (it.rowLines ? 1 : 0);
+    var rowCountedRem = Math.round(it.rowRem * rowFrac);
+    it.rowDone = Math.min(it.rowGot, it.rowW);
+    var lpPallets = it.sysPallets - it.rowLines;
     var covered = it.countedPallets + it.pairedPallets;
-    var done = it.sysPallets ? covered >= it.sysPallets : started;
-    it.diff = !started ? null : it.countedQty - it.countedRem - it.pairedRem;
+    var done = (lpPallets ? covered >= lpPallets : true) && (it.rowLines ? it.rowGot >= it.rowW : true) && (it.sysPallets ? true : started);
+    it.diff = !started ? null : it.countedQty - it.countedRem - it.pairedRem - rowCountedRem;
+    if (it.rowLines) {
+      it.rowTodo = Math.max(0, it.rowRem - rowCountedRem);
+      if (it.rowTodo > 0 && it.pending.length < 40) {
+        it.pending.push({ lpn: '(no LP) ' + it.rowLines + ' line' + (it.rowLines > 1 ? 's' : ''), loc: Object.keys(it.rowLocs).filter(Boolean).slice(0, 4).join(', '), rem: it.rowTodo });
+      }
+    }
+    // Pallet counts in the report: lines without an LP count by the covered share.
+    it.countedPallets += Math.round(it.rowLines * rowFrac);
     it.status = !started ? 'NOT_STARTED' : !done ? 'IN_PROGRESS' : it.diff === 0 ? 'MATCH' : it.diff < 0 ? 'SHORT' : 'OVER';
-    s.items++; s.sysPallets += it.sysPallets; s.donePallets += covered; s.countedPallets += it.countedPallets;
+    s.items++; s.sysPallets += it.sysPallets; s.donePallets += covered + Math.round(it.rowLines * rowFrac); s.countedPallets += it.countedPallets;
     s.noLpPallets += it.noLpPallets; s.extraPallets += it.extraPallets; s.sysQty += it.sysQty; s.remQty += it.remQty;
-    s.countedQty += it.countedQty; s.countedRem += it.countedRem + it.pairedRem; s.locMismatch += it.locMismatch;
+    s.countedQty += it.countedQty; s.countedRem += it.countedRem + it.pairedRem + rowCountedRem; s.locMismatch += it.locMismatch;
+    s.unitsTotal += it.lpW + it.rowW;
+    s.unitsDone += it.lpDoneW + Math.min(it.rowGot, it.rowW);
+    if (it.rowLines) s.rowLines++;
     if (it.diff !== null) s.diff += it.diff;
-    s.todoRem += it.uncountedRem - it.pairedRem;
+    s.todoRem += it.uncountedRem - it.pairedRem + (it.rowTodo || 0);
     if (done) s.itemsDone++;
     if (it.status === 'MATCH') s.itemsMatch++;
     if (it.status === 'SHORT') s.itemsShort++;
     if (it.status === 'OVER') s.itemsOver++;
     if (it.status === 'NOT_STARTED') s.itemsNotStarted++;
-    delete it.unscanned; delete it.noLpRecs;
+    it.countedRem += rowCountedRem; // shown as "Rem. counted pallets" in the item report
+    delete it.unscanned; delete it.noLpRecs; delete it.rowLocs;
     return it;
   });
   s.duplicates = duplicates;
+  // Same rule as a task: in units when some lines have no LP, else in pallets.
+  if (s.rowLines && s.unitsTotal) {
+    s.progressMode = 'units'; s.progressDone = s.unitsDone; s.progressTotal = s.unitsTotal;
+  } else {
+    s.progressMode = 'pallets'; s.progressDone = s.donePallets; s.progressTotal = s.sysPallets;
+  }
+  s.progressPct = s.progressTotal ? Math.min(100, Math.round(s.progressDone / s.progressTotal * 100)) : 0;
 
   var out = {
     key: g.key, warehouseId: g.warehouseId, customerNo: g.customerNo, customerName: g.customerName,
@@ -1002,7 +1165,7 @@ function pairNoLp_(it) {
     if (i !== -1) take(i); else rest.push(c);
   });
   rest.forEach(function() { if (left.length) take(0); });
-  it.pending = left.slice(0, 40);
+  it.pending = left.slice(0, 40).map(function(p) { return { lpn: p.lpn.split('|').pop(), loc: p.loc, rem: p.rem }; });
 }
 
 function timeOf_(v) {
