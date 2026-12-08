@@ -52,7 +52,7 @@ var TASK_TIME_COLS = ['Created At', 'Started At', 'Completed At'];
 // Bumped when the JSON API changes. Clients check it (GET ?health=1) before sending
 // actions, so an outdated deployment is reported instead of misreading requests.
 var API_VERSION = 4;
-var CODE_VERSION = '2.7.0'; // keep in step with the app's version (index.html CCP_VERSION)
+var CODE_VERSION = '2.7.3'; // keep in step with the app's version (index.html CCP_VERSION)
 
 // ---------------------------------------------------------------------------
 // Web app entry points
@@ -86,6 +86,8 @@ var POST_ACTIONS = {
   completeTask: function(p) { return completeTask(p); },
   getMonitorData: function(p) { return getMonitorData(p); },
   getCustomerProgress: function(p) { return getCustomerProgress(p); },
+  getTaskRecords: function(p) { return getTaskRecords(p); },
+  getCountRecords: function(p) { return getCountRecords(p); },
   monitorCreateTask: function(p) { return monitorCreateTask(p); },
   monitorUpdateTask: function(p) { return monitorUpdateTask(p); },
   monitorArchive: function(p) { return monitorArchive(p); }
@@ -604,28 +606,7 @@ function buildMonitorData_(ss) {
 
   var allRecs = [];
   rows.forEach(function(r) {
-    var rec = {
-      ts: toIso_(r[COL['Timestamp']]),
-      warehouseId: String(r[COL['Warehouse ID']] || ''),
-      auditor: String(r[COL['Auditor']] || ''),
-      lpn: String(r[COL['Pallet LP']] || '').toUpperCase(),
-      sysLocation: String(r[COL['Sys Location']] || ''),
-      actualLocation: String(r[COL['Actual Location']] || ''),
-      itemId: String(r[COL['Item ID']] || ''),
-      itemName: String(r[COL['Item Description']] || ''),
-      sysActual: Number(r[COL['Sys Actual']] || 0),
-      remaining: Number(r[COL['Remaining']] || 0),
-      counted: Number(r[COL['Counted Qty']] || 0),
-      // Diff = counted - remaining (as in the report). Rows without Remaining: the sheet's Variance.
-      variance: r[COL['Remaining']] === '' || r[COL['Remaining']] === null || r[COL['Remaining']] === undefined
-        ? Number(r[COL['Variance']] || 0)
-        : Number(r[COL['Counted Qty']] || 0) - Number(r[COL['Remaining']] || 0),
-      reason: String(r[COL['Reason']] || ''),
-      notes: String(r[COL['Notes']] || ''),
-      taskId: String(r[COL['Task ID']] || ''),
-      customerNo: String(r[COL['Customer No']] || ''),
-      customerName: String(r[COL['Customer Name']] || '')
-    };
+    var rec = parseAuditRow_(r);
     if (!rec.lpn) return;
     rec.noLp = rec.lpn.indexOf('NO-LP') === 0;
     allRecs.push(rec);
@@ -702,11 +683,14 @@ function buildMonitorData_(ss) {
     tasks: outTasks,
     counters: Object.keys(counters).map(function(k) { return counters[k]; })
       .sort(function(a, b) { return a.lastActivity < b.lastActivity ? 1 : -1; }),
-    variances: variances.slice(0, 300),
+    // The newest 500 go to the screen; totals carry the full count. A task's full
+    // record list is loaded on demand (getTaskRecords).
+    variances: variances.slice(0, 500),
     duplicates: duplicates.slice(0, 200),
     recent: recent.slice(0, 40),
     customers: buildCountGroups_(tasks, allRecs, expRows, null),
-    totals: { records: rows.length, varianceCount: variances.length, duplicateCount: duplicates.length },
+    totals: { records: rows.length, varianceCount: variances.length, duplicateCount: duplicates.length,
+      varianceByWh: variances.reduce(function(m, v) { m[v.warehouseId] = (m[v.warehouseId] || 0) + 1; return m; }, {}) },
     archive: lastArchiveInfo_()
   };
 }
@@ -746,6 +730,73 @@ function getCustomerProgress(params) {
   }
 }
 
+// Every pallet counted for one task (latest count per pallet), newest first, plus the
+// task's listed pallets not counted yet. Read-only.
+function getTaskRecords(params) {
+  params = params || {};
+  try {
+    checkMonitorCode_(params.code);
+    var ss = getSpreadsheet_();
+    var found = findTask_(ss, params.taskId);
+    if (!found) return { ok: false, error: 'Task ' + params.taskId + ' not found.' };
+    var latest = {}, history = {};
+    readAuditRecs_(ss).forEach(function(rec) {
+      if (rec.taskId !== String(params.taskId)) return;
+      rec.noLp = rec.lpn.indexOf('NO-LP') === 0;
+      latest[rec.lpn] = rec;
+      history[rec.lpn] = (history[rec.lpn] || 0) + 1;
+    });
+    var records = Object.keys(latest).map(function(k) { var r = latest[k]; r.times = history[k]; return r; })
+      .sort(function(a, b) { return a.ts < b.ts ? 1 : -1; });
+    var notCounted = readExpected_(ss, params.taskId).filter(function(p) { return !latest[String(p.lpn).toUpperCase()]; })
+      .map(function(p) {
+        return { lpn: p.lpn, itemId: p.itemId, itemName: p.itemName, sysLocation: p.sysLocation,
+          remaining: p.sysAvailQty === null ? p.sysActualQty - (p.sysAllocQty || 0) : p.sysAvailQty };
+      });
+    return { ok: true, generatedAt: new Date().toISOString(), task: found.task, records: records, notCounted: notCounted };
+  } catch (err) {
+    return { ok: false, error: errorMessage_(err), authError: !!(err && err.authError) };
+  }
+}
+
+// Counted records for the export on the monitor: one warehouse (or all), optionally one
+// customer, the latest count per task and pallet or every count. Read-only; rows are
+// arrays in EXPORT_COLUMNS order to keep the reply small.
+var EXPORT_COLUMNS = ['Time', 'Warehouse', 'Task ID', 'Customer No', 'Customer Name', 'Pallet LP', 'Item ID',
+  'Description', 'Sys Location', 'Actual Location', 'On Hand', 'Remaining', 'Counted', 'Diff (counted - remaining)',
+  'Counter', 'Reason', 'Notes', 'Times Counted'];
+function getCountRecords(params) {
+  params = params || {};
+  try {
+    checkMonitorCode_(params.code);
+    var wh = String(params.warehouseId || '').toUpperCase();
+    var cust = String(params.customerNo || '').trim().toUpperCase();
+    var every = !!params.everyCount;
+    var recs = readAuditRecs_(getSpreadsheet_()).filter(function(r) {
+      return (!wh || r.warehouseId.toUpperCase() === wh) && (!cust || r.customerNo.toUpperCase() === cust);
+    });
+    var times = {};
+    recs.forEach(function(r) { var k = r.taskId + '|' + r.warehouseId + '|' + r.lpn; times[k] = (times[k] || 0) + 1; });
+    if (!every) {
+      var latest = {};
+      recs.forEach(function(r) { latest[r.taskId + '|' + r.warehouseId + '|' + r.lpn] = r; });
+      recs = Object.keys(latest).map(function(k) { return latest[k]; });
+    }
+    recs.sort(function(a, b) { return a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0; });
+    return {
+      ok: true, generatedAt: new Date().toISOString(), columns: EXPORT_COLUMNS,
+      rows: recs.map(function(r) {
+        var noLp = r.lpn.indexOf('NO-LP') === 0;
+        return [r.ts, r.warehouseId, r.taskId, r.customerNo, r.customerName, r.lpn, r.itemId, r.itemName,
+          r.sysLocation, r.actualLocation, r.sysActual, noLp ? '' : r.remaining, r.counted, noLp ? 'No LP' : r.variance,
+          r.auditor, r.reason, r.notes, times[r.taskId + '|' + r.warehouseId + '|' + r.lpn]];
+      })
+    };
+  } catch (err) {
+    return { ok: false, error: errorMessage_(err), authError: !!(err && err.authError) };
+  }
+}
+
 function readExpectedRows_(ss) {
   var exp = ss.getSheetByName(EXPECTED_TAB);
   if (!exp || exp.getLastRow() < 2) return [];
@@ -753,27 +804,38 @@ function readExpectedRows_(ss) {
   return exp.getRange(2, 1, exp.getLastRow() - 1, width).getValues();
 }
 
+// One Master_Audit_Log row as a count record.
+function parseAuditRow_(r) {
+  var remCell = r[COL['Remaining']];
+  return {
+    ts: toIso_(r[COL['Timestamp']]),
+    warehouseId: String(r[COL['Warehouse ID']] || ''),
+    auditor: String(r[COL['Auditor']] || ''),
+    lpn: String(r[COL['Pallet LP']] || '').toUpperCase(),
+    sysLocation: String(r[COL['Sys Location']] || ''),
+    actualLocation: String(r[COL['Actual Location']] || ''),
+    itemId: String(r[COL['Item ID']] || ''),
+    itemName: String(r[COL['Item Description']] || ''),
+    sysActual: Number(r[COL['Sys Actual']] || 0),
+    remaining: Number(remCell || 0),
+    counted: Number(r[COL['Counted Qty']] || 0),
+    // Diff = counted - remaining (as in the report). Rows without Remaining: the sheet's Variance.
+    variance: remCell === '' || remCell === null || remCell === undefined
+      ? Number(r[COL['Variance']] || 0)
+      : Number(r[COL['Counted Qty']] || 0) - Number(remCell || 0),
+    reason: String(r[COL['Reason']] || ''),
+    notes: String(r[COL['Notes']] || ''),
+    taskId: String(r[COL['Task ID']] || ''),
+    customerNo: String(r[COL['Customer No']] || ''),
+    customerName: String(r[COL['Customer Name']] || '')
+  };
+}
+
 function readAuditRecs_(ss) {
   var master = ss.getSheetByName(MASTER_TAB);
   if (!master || master.getLastRow() < 2) return [];
   var width = Math.min(HEADERS.length, master.getLastColumn());
-  return master.getRange(2, 1, master.getLastRow() - 1, width).getValues().map(function(r) {
-    return {
-      ts: toIso_(r[COL['Timestamp']]),
-      warehouseId: String(r[COL['Warehouse ID']] || ''),
-      auditor: String(r[COL['Auditor']] || ''),
-      lpn: String(r[COL['Pallet LP']] || '').toUpperCase(),
-      sysLocation: String(r[COL['Sys Location']] || ''),
-      actualLocation: String(r[COL['Actual Location']] || ''),
-      itemId: String(r[COL['Item ID']] || ''),
-      itemName: String(r[COL['Item Description']] || ''),
-      sysActual: Number(r[COL['Sys Actual']] || 0),
-      remaining: Number(r[COL['Remaining']] || 0),
-      counted: Number(r[COL['Counted Qty']] || 0),
-      notes: String(r[COL['Notes']] || ''),
-      taskId: String(r[COL['Task ID']] || '')
-    };
-  }).filter(function(r) { return r.lpn; });
+  return master.getRange(2, 1, master.getLastRow() - 1, width).getValues().map(parseAuditRow_).filter(function(r) { return r.lpn; });
 }
 
 // tasks: readTasks_ rows; recs: audit records in sheet order; expRows: Task_Expected values.

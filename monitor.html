@@ -225,7 +225,7 @@
         </svg>
       </div>
       <div class="brand-text">
-        <h1>CycleCount<span>Pro</span> — Monitoring <small id="ver" class="mono" style="font-size:11px;opacity:.7" title="Monitor version / Sheet backend version">v2.7.0</small></h1>
+        <h1>CycleCount<span>Pro</span> — Monitoring <small id="ver" class="mono" style="font-size:11px;opacity:.7" title="Monitor version / Sheet backend version">v2.7.3</small></h1>
         <div class="sub">
           <select id="f-wh" class="wh-chip" title="Warehouse">
             <option value="">All warehouses</option>
@@ -260,10 +260,26 @@
       <span class="status">Updated <span id="updated">—</span> · <span id="status-line"></span><span id="archive-line"></span></span>
       <span class="spacer"></span>
       <button id="refresh-btn" class="ghost" type="button">Refresh</button>
+      <button id="export-btn" class="ghost" type="button" title="Download counted records as a spreadsheet (CSV)">Export counts…</button>
       <button id="archive-btn" class="ghost" type="button" title="Move counts and closed tasks older than 90 days to the archive spreadsheet">Archive…</button>
       <button id="lock-btn" class="ghost" type="button" title="Forget the access code on this device">Lock</button>
       <button id="assign-btn" class="primary" type="button">+ Add task</button>
     </div>
+
+    <section class="panel hidden" id="export-panel">
+      <h2>Export counted records</h2>
+      <div class="toolbar" style="padding:0 16px 12px">
+        <span class="small">Warehouse: <b id="ex-wh"></b> (top filter)</span>
+        <input type="text" id="ex-cust" placeholder="Customer No. (blank = all)" style="width:180px" />
+        <select id="ex-mode">
+          <option value="latest">Latest count per pallet</option>
+          <option value="every">Every count (incl. recounts)</option>
+        </select>
+        <button class="tiny primary" id="ex-go" type="button">Download CSV</button>
+        <button class="tiny" id="ex-close" type="button">Close</button>
+        <span class="small muted" id="ex-note">Opens in Excel. Nothing in the Sheet is changed.</span>
+      </div>
+    </section>
 
     <section class="panel" id="cp-panel">
       <h2>Customer count progress <span class="count" id="cp-count"></span></h2>
@@ -282,6 +298,20 @@
           <tbody id="counters"></tbody></table></div>
       </section>
     </div>
+
+    <section class="panel hidden" id="tr-panel">
+      <h2>Task records <span class="count" id="tr-title"></span>
+        <span style="margin-left:auto"></span><button class="tiny" id="tr-close" type="button">Close</button></h2>
+      <div class="toolbar" style="padding:0 16px 8px">
+        <button class="tiny primary" data-tr-f="all" type="button">All counted</button>
+        <button class="tiny" data-tr-f="diff" type="button">Differences</button>
+        <button class="tiny" data-tr-f="todo" type="button">Not counted yet</button>
+        <input type="text" id="tr-q" placeholder="Search LP, SKU or location" style="width:200px" />
+        <button class="tiny" id="tr-csv" type="button">Export CSV</button>
+        <span class="small muted" id="tr-note"></span>
+      </div>
+      <div class="scroll" style="max-height:520px"><table><thead id="tr-head"></thead><tbody id="tr-body"></tbody></table></div>
+    </section>
 
     <section class="panel">
       <h2>Variances <span class="count" id="var-count"></span></h2>
@@ -413,7 +443,7 @@
     // An older backend does not know the monitor actions and would save each request as a
     // blank count row, so confirm its API version (GET ?health=1) before sending anything.
     var MIN_API_VERSION = 2;
-    var MONITOR_VERSION = '2.7.0';
+    var MONITOR_VERSION = '2.7.3';
     var backendChecked = null;
     var OUTDATED_MSG = 'The Apps Script backend is an older version. In Apps Script, paste the latest Code.gs, '
       + 'then Deploy, Manage deployments, Edit, New version.';
@@ -618,14 +648,19 @@
       $('k-progress').textContent = expected ? Math.round(done / expected * 100) + '%' : '—';
       $('k-progress-bar').style.width = (expected ? Math.round(done / expected * 100) : 0) + '%';
       $('k-counters').textContent = counters.filter(function (c) { return minutesSince(c.lastActivity) <= 15; }).length;
-      $('k-var').textContent = variances.length;
+      var tot = data.totals || {};
+      var varTotal = tot.varianceByWh
+        ? (wh ? Object.keys(tot.varianceByWh).reduce(function (n, k) { return n + (k.toUpperCase() === wh.toUpperCase() ? tot.varianceByWh[k] : 0); }, 0) : tot.varianceCount)
+        : variances.length;
+      $('k-var').textContent = varTotal;
       $('k-dup').textContent = dups.length;
 
       renderArchiveInfo(data.archive);
       renderCustomers((data.customers || []).filter(function (g) { return inWh(g) && (showClosed || g.active); }), !!data.customers);
       renderTasks(tasks);
       renderCounters(counters);
-      renderVariances(variances);
+      renderVariances(variances, varTotal);
+      if (taskRec.id) loadTaskRecords(taskRec.id);
       renderDups(dups);
       renderRecent((data.recent || []).filter(inWh));
     }
@@ -743,6 +778,7 @@
               (t.noLp ? t.noLp + ' without LP · ' : '') +
               'last count ' + ago(t.lastActivity) + '</div></div>' +
           '<div class="actions">' +
+            '<button class="tiny" data-act="records" data-id="' + esc(t.taskId) + '" title="Every pallet counted for this task, and the ones not counted yet">Records (' + t.counted + ')</button>' +
             (open && t.expected > 1 && !t.counted ? '<button class="tiny" data-act="split" data-id="' + esc(t.taskId) + '" title="Divide the pallet list by location into parts for several teams">Split…</button>' : '') +
             (open ? '<button class="tiny" data-act="reassign" data-id="' + esc(t.taskId) + '">Reassign</button>' +
                     '<button class="tiny" data-act="Completed" data-id="' + esc(t.taskId) + '">Complete</button>' +
@@ -772,8 +808,10 @@
       }).join('') : '<tr><td colspan="4" class="empty">No counts yet.</td></tr>';
     }
 
-    function renderVariances(list) {
-      $('var-count').textContent = '(' + list.length + ')';
+    function renderVariances(list, total) {
+      $('var-count').textContent = total > list.length
+        ? '(' + total + ' · newest ' + list.length + ' shown; use Records on a task for all of its pallets)'
+        : '(' + list.length + ')';
       $('variances').innerHTML = list.length ? list.map(function (v) {
         var locMismatch = v.actualLocation && v.sysLocation && v.actualLocation !== v.sysLocation;
         return '<tr><td class="small">' + clock(v.ts) + '<div class="muted">' + ago(v.ts) + '</div></td>' +
@@ -833,6 +871,7 @@
         if (row) row.classList.toggle('hidden');
         return;
       }
+      if (act === 'records') { openTaskRecords(id); return; }
       if (act === 'split') {
         var srow = document.querySelector('[data-split-row="' + CSS.escape(id) + '"]');
         if (srow) srow.classList.toggle('hidden');
@@ -865,6 +904,125 @@
       }
       btn.dataset.armed = '';
       updateTask(id, { status: act }, btn);
+    }
+
+    // ------------------------------------------------------------ export counts
+    function csvDownload(name, header, rows) {
+      var cell = function (v) { v = v === null || v === undefined ? '' : String(v); return /[",\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+      var text = '﻿' + [header].concat(rows).map(function (r) { return r.map(cell).join(','); }).join('\r\n');
+      var a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' }));
+      a.download = name;
+      document.body.appendChild(a); a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+    }
+    function openExport() {
+      $('ex-wh').textContent = $('f-wh').value || 'All warehouses';
+      $('export-panel').classList.remove('hidden');
+      $('export-panel').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+    function runExport() {
+      var wh = $('f-wh').value;
+      var cust = $('ex-cust').value.trim();
+      var every = $('ex-mode').value === 'every';
+      var btn = $('ex-go');
+      btn.disabled = true;
+      $('ex-note').textContent = 'Reading the Sheet…';
+      server('getCountRecords', { code: mon.code, warehouseId: wh, customerNo: cust, everyCount: every }).then(function (res) {
+        if (!res || !res.ok) throw new Error((res && res.error) || 'No reply');
+        if (!res.rows.length) { $('ex-note').textContent = 'No counted records for this choice.'; return; }
+        var stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '');
+        csvDownload('counted-records_' + (wh || 'all') + (cust ? '_' + cust : '') + (every ? '_every-count' : '') + '_' + stamp + '.csv',
+          res.columns, res.rows.map(function (r) { r[0] = r[0] ? new Date(r[0]).toLocaleString() : ''; return r; }));
+        $('ex-note').textContent = 'Downloaded ' + res.rows.length.toLocaleString() + ' records.';
+      }).catch(function (err) {
+        $('ex-note').textContent = /Unknown action|is not a function/.test(err.message) ? 'Update Code.gs to v2.7.3 to export.' : 'Could not export: ' + err.message;
+      }).then(function () { btn.disabled = false; });
+    }
+
+    // ------------------------------------------------------------- task records
+    // Every pallet counted for one task (latest count each), loaded on demand and
+    // reloaded with each refresh while open. Read-only.
+    var taskRec = { id: '', data: null, filter: 'all', q: '' };
+    function openTaskRecords(id) {
+      taskRec = { id: id, data: null, filter: 'all', q: '' };
+      $('tr-q').value = '';
+      $('tr-panel').classList.remove('hidden');
+      paintTaskRecords();
+      loadTaskRecords(id);
+      $('tr-panel').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+    function loadTaskRecords(id) {
+      server('getTaskRecords', { code: mon.code, taskId: id }).then(function (res) {
+        if (taskRec.id !== id) return;
+        if (!res || !res.ok) throw new Error((res && res.error) || 'No reply');
+        taskRec.data = res;
+        paintTaskRecords();
+      }).catch(function (err) {
+        if (taskRec.id !== id) return;
+        $('tr-note').textContent = /Unknown action|is not a function/.test(err.message) ? 'Update Code.gs to v2.7.3 to see task records.' : 'Could not load: ' + err.message;
+      });
+    }
+    function taskRecRows() {
+      var d = taskRec.data;
+      if (!d) return [];
+      var q = taskRec.q.trim().toUpperCase();
+      var match = function (r) {
+        return !q || [r.lpn, r.itemId, r.itemName, r.sysLocation, r.actualLocation, r.auditor].some(function (v) { return String(v || '').toUpperCase().indexOf(q) !== -1; });
+      };
+      if (taskRec.filter === 'todo') return d.notCounted.filter(match);
+      return d.records.filter(function (r) {
+        if (taskRec.filter === 'diff' && !(r.noLp || r.variance !== 0 || (r.actualLocation && r.sysLocation && r.actualLocation !== r.sysLocation))) return false;
+        return match(r);
+      });
+    }
+    function paintTaskRecords() {
+      var d = taskRec.data;
+      Array.prototype.forEach.call(document.querySelectorAll('[data-tr-f]'), function (b) {
+        b.classList.toggle('primary', b.getAttribute('data-tr-f') === taskRec.filter);
+      });
+      if (!d) { $('tr-title').textContent = '(' + taskRec.id + ')'; $('tr-note').textContent = 'Loading…'; $('tr-head').innerHTML = ''; $('tr-body').innerHTML = ''; return; }
+      var t = d.task;
+      var diffs = d.records.filter(function (r) { return r.noLp || r.variance !== 0 || (r.actualLocation && r.sysLocation && r.actualLocation !== r.sysLocation); }).length;
+      $('tr-title').textContent = '(' + t.taskId + ' · ' + t.customerNo + ' ' + (t.customerName || '') + ' · ' + d.records.length + ' counted · ' + diffs + ' with differences · ' + d.notCounted.length + ' not counted yet)';
+      $('tr-note').textContent = 'updated ' + new Date(d.generatedAt).toLocaleTimeString();
+      var rows = taskRecRows();
+      if (taskRec.filter === 'todo') {
+        $('tr-head').innerHTML = '<tr><th>Pallet LP</th><th>Item</th><th>Location</th><th class="num">Remaining</th></tr>';
+        $('tr-body').innerHTML = rows.length ? rows.map(function (p) {
+          return '<tr><td class="mono">' + esc(p.lpn) + '</td><td class="small"><span class="mono">' + esc(p.itemId) + '</span><div class="muted">' + esc(p.itemName) + '</div></td>' +
+            '<td class="mono small">' + esc(p.sysLocation) + '</td><td class="num">' + p.remaining + '</td></tr>';
+        }).join('') : '<tr><td colspan="4" class="empty">Nothing here.</td></tr>';
+        return;
+      }
+      $('tr-head').innerHTML = '<tr><th>Time</th><th>Pallet LP</th><th>Item</th><th class="num">Remaining</th><th class="num">Counted</th><th class="num">Diff</th><th>Location</th><th>Counter</th><th>Reason / notes</th></tr>';
+      $('tr-body').innerHTML = rows.length ? rows.map(function (v) {
+        var moved = v.actualLocation && v.sysLocation && v.actualLocation !== v.sysLocation;
+        return '<tr><td class="small">' + clock(v.ts) + '<div class="muted">' + ago(v.ts) + '</div></td>' +
+          '<td class="mono">' + esc(v.lpn) + (v.times > 1 ? '<div class="small muted">counted ' + v.times + '×, latest shown</div>' : '') + '</td>' +
+          '<td class="small"><span class="mono">' + esc(v.itemId) + '</span><div class="muted">' + esc(v.itemName) + '</div></td>' +
+          '<td class="num">' + (v.noLp ? '—' : v.remaining) + '</td><td class="num"><b>' + v.counted + '</b></td>' +
+          (v.noLp ? '<td class="num muted">No LP</td>' : '<td class="num ' + (v.variance > 0 ? 'pos' : v.variance < 0 ? 'neg' : '') + '"><b>' + signed(v.variance) + '</b></td>') +
+          '<td class="small mono">' + (moved ? esc(v.sysLocation) + ' → <b>' + esc(v.actualLocation) + '</b>' : esc(v.sysLocation || v.actualLocation)) + '</td>' +
+          '<td>' + esc(v.auditor) + '</td><td class="small">' + esc([v.reason, v.notes].filter(Boolean).join(' · ')) + '</td></tr>';
+      }).join('') : '<tr><td colspan="9" class="empty">Nothing here.</td></tr>';
+    }
+    function taskRecCsv() {
+      var d = taskRec.data;
+      if (!d) return;
+      var cell = function (v) { v = v === null || v === undefined ? '' : String(v); return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+      var lines = [['Task ID', 'Status', 'Time', 'Pallet LP', 'Item ID', 'Description', 'Sys Location', 'Actual Location', 'Remaining', 'Counted', 'Diff (counted - remaining)', 'Counter', 'Times counted', 'Reason', 'Notes'].join(',')];
+      d.records.forEach(function (r) {
+        lines.push([d.task.taskId, 'Counted', r.ts, r.lpn, r.itemId, r.itemName, r.sysLocation, r.actualLocation, r.noLp ? '' : r.remaining, r.counted,
+          r.noLp ? 'No LP' : r.variance, r.auditor, r.times, r.reason, r.notes].map(cell).join(','));
+      });
+      d.notCounted.forEach(function (p) {
+        lines.push([d.task.taskId, 'Not counted', '', p.lpn, p.itemId, p.itemName, p.sysLocation, '', p.remaining, '', '', '', 0, '', ''].map(cell).join(','));
+      });
+      var blob = new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+      var a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'task-records_' + d.task.taskId + '.csv';
+      document.body.appendChild(a); a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
     }
 
     // ------------------------------------------------- customer count progress
@@ -1117,6 +1275,16 @@
       });
       $('tasks').addEventListener('click', onTaskClick);
       $('cp-list').addEventListener('click', onCpClick);
+      $('tr-close').addEventListener('click', function () { taskRec = { id: '', data: null, filter: 'all', q: '' }; $('tr-panel').classList.add('hidden'); });
+      Array.prototype.forEach.call(document.querySelectorAll('[data-tr-f]'), function (b) {
+        b.addEventListener('click', function () { taskRec.filter = b.getAttribute('data-tr-f'); paintTaskRecords(); });
+      });
+      $('tr-q').addEventListener('input', function () { taskRec.q = $('tr-q').value; paintTaskRecords(); });
+      $('tr-csv').addEventListener('click', taskRecCsv);
+      $('export-btn').addEventListener('click', openExport);
+      $('ex-go').addEventListener('click', runExport);
+      $('ex-close').addEventListener('click', function () { $('export-panel').classList.add('hidden'); });
+      $('f-wh').addEventListener('change', function () { $('ex-wh').textContent = $('f-wh').value || 'All warehouses'; });
       $('cp-list').addEventListener('input', onCpInput);
       $('assign-btn').addEventListener('click', openAssign);
       $('archive-btn').addEventListener('click', runArchive);
