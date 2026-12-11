@@ -313,7 +313,8 @@
             <li><b>Diff = counted − remaining</b> (remaining = on hand − allocated). A pallet counted without an LP shows <i>No LP</i>; it is settled at item level.</li>
             <li><b>Double-counted pallets</b>: counted in two tasks or by two counters. The latest count is used; check which one is right.</li>
             <li><b>Recount</b>: variances on pallets that picking touched since the list (WMS numbers changed, or the pallet left WMS). The app compares each count with WMS live at scan time; recount these after the wave to confirm.
-              For lists from Excel, the counter imports a <b>closing snapshot</b> (the same export at the end of the count): items whose quantity changed between the two exports and whose count matches neither go here too. The task card shows "Closing snapshot: N moved · M to recount".</li>
+              For lists from Excel, the counter imports a <b>closing snapshot</b> (the same export at the end of the count): items whose quantity changed between the two exports and whose count matches neither go here too. The task card shows "Closing snapshot: N moved · M to recount".
+              <b>Create recount task</b> (on the Recount list) puts a RECOUNT task with only those pallets in the pool; its counts replace the first ones, and pallets that now match leave the list.</li>
           </ul>
         </details>
         <details><summary>5. Counters and activity</summary>
@@ -380,6 +381,7 @@
         <button class="tiny" data-tr-f="todo" type="button">Not counted yet</button>
         <input type="text" id="tr-q" placeholder="Search LP, SKU, location or counter" style="width:220px" />
         <button class="tiny" id="tr-csv" type="button">Export CSV</button>
+        <button class="tiny primary hidden" id="tr-recount-task" type="button" title="Put a new task in the pool with only these pallets, so a team can recount them in the app. Their new counts replace the first ones here.">Create recount task</button>
         <span class="small muted" id="tr-note"></span>
       </div>
       <div class="scroll" style="max-height:560px"><table><thead id="tr-head"></thead><tbody id="tr-body"></tbody></table></div>
@@ -862,7 +864,8 @@
             '<div class="small" style="margin-top:4px">' + statusBadge(t) + ' <span class="muted">' +
               (t.assignedTo ? 'Picked by <b>' + esc(t.assignedTo) + '</b>' : (open ? '<b>In pool</b>, waiting for a counter' : 'Not picked')) +
               (t.counters && t.counters.length ? ' · counted by ' + esc(t.counters.join(', ')) : '') +
-              ' · ' + esc(t.source || '') + '</span></div></div>' +
+              ' · ' + esc(t.source || '') +
+              (t.recountOf ? ' · <b>recount of ' + esc(t.recountOf) + '</b>' : '') + '</span></div></div>' +
           '<div><div class="bar"><div style="width:' + pct + '%"></div></div>' +
             '<div class="small" style="margin-top:6px">' + progressText + '</div>' +
             '<div class="small muted">' +
@@ -1014,6 +1017,8 @@
     var recs = { ids: [], label: '', data: null, filter: 'all', q: '', single: false };
     // A variance on a pallet that picking touched since the list: recount after the wave.
     function needsRecount(r) {
+      if (/^Recounted: OK/i.test(r.qtySource || '')) return false;
+      if (/^Recounted: still differs/i.test(r.qtySource || '')) return true;
       if (/Moved during count: recount/i.test(r.qtySource || '')) return true;
       if (/Moved during count: matches/i.test(r.qtySource || '')) return false;
       return isDiff(r) && /changed|Not in WMS/i.test(r.qtySource || '');
@@ -1026,6 +1031,7 @@
       parts.push(c.moved ? c.moved + ' location' + (c.moved > 1 ? 's' : '') + ' moved during count' : 'nothing moved during count');
       if (c.matchOpening + c.matchClosing) parts.push((c.matchOpening + c.matchClosing) + ' OK');
       if (c.recount) parts.push('<span class="neg"><b>' + c.recount + ' to recount</b></span>');
+      if (c.recounted) parts.push(c.recounted + ' recounted');
       var waiting = c.moved - c.movedCounted;
       if (waiting > 0) parts.push(waiting + ' not counted');
       return '<div class="small" style="margin-top:2px" title="Closing snapshot imported ' + esc(new Date(c.closingAt).toLocaleString()) +
@@ -1094,6 +1100,13 @@
         d.records.length + ' counted · ' + diffs + ' variances · ' + doubles + ' doubles · ' + d.notCounted.length + ' not counted yet)';
       var rows = recordRows();
       $('tr-note').textContent = rows.length + ' shown · updated ' + new Date(d.generatedAt).toLocaleTimeString();
+      var rcBtn = $('tr-recount-task');
+      var toRecount = recs.filter === 'recount' ? recountGroups(rows) : [];
+      rcBtn.classList.toggle('hidden', !toRecount.length);
+      if (toRecount.length) {
+        var nPal = rows.length;
+        rcBtn.textContent = 'Create recount task' + (toRecount.length > 1 ? 's (' + toRecount.length + ')' : '') + ' · ' + nPal + ' pallet' + (nPal > 1 ? 's' : '');
+      }
       var shownRows = rows.slice(0, 1500);
       var more = rows.length > shownRows.length ? '<tr><td colspan="11" class="muted">Showing 1,500 of ' + rows.length.toLocaleString() + '. Search or Export CSV for all.</td></tr>' : '';
       var taskCell = function (r) { return many ? '<td class="small mono">' + esc(r.taskId) + '<div class="muted">' + esc(r.customerNo) + '</div></td>' : ''; };
@@ -1120,6 +1133,35 @@
           '<td>' + esc(v.auditor) + '</td><td class="small">' + esc([v.reason, v.notes].filter(Boolean).join(' · ')) +
             (v.qtySource && v.qtySource !== 'List' ? '<div class="' + (needsRecount(v) ? 'neg' : 'muted') + '">' + esc(v.qtySource) + (needsRecount(v) && !/recount$/i.test(v.qtySource) ? ' · recount' : '') + '</div>' : '') + '</td></tr>';
       }).join('') + more : '<tr><td colspan="10" class="empty">Nothing here.</td></tr>';
+    }
+    // Recount list rows grouped by their task (a recount task is made per task). Rows
+    // already recounted and still different stay on the list and go in again.
+    function recountGroups(rows) {
+      var by = {};
+      rows.forEach(function (r) { if (r.taskId) (by[r.taskId] = by[r.taskId] || []).push(r.lpn); });
+      return Object.keys(by).map(function (id) { return { taskId: id, lpns: by[id] }; });
+    }
+    function createRecountTasks() {
+      var groups = recountGroups(recordRows());
+      if (!groups.length) return;
+      var btn = $('tr-recount-task');
+      var n = groups.reduce(function (a, g) { return a + g.lpns.length; }, 0);
+      if (!confirm('Put ' + (groups.length > 1 ? groups.length + ' recount tasks' : 'a recount task') + ' with ' + n + ' pallet' + (n > 1 ? 's' : '') + ' in the pool?')) return;
+      btn.disabled = true;
+      var made = [];
+      groups.reduce(function (p, g) {
+        return p.then(function () {
+          return server('monitorCreateRecountTask', { code: mon.code, taskId: g.taskId, lpns: g.lpns }).then(function (res) {
+            if (!res || !res.ok) throw new Error((res && res.error) || 'No reply');
+            made.push(res.task.taskId + ' (' + res.pallets + ' pallet' + (res.pallets > 1 ? 's' : '') + ')');
+          });
+        });
+      }, Promise.resolve()).then(function () {
+        alertLine('Recount task' + (made.length > 1 ? 's' : '') + ' in the pool: ' + made.join(', ') + '. Their counts replace the first ones on this Recount list.');
+        refresh(); loadRecords();
+      }).catch(function (err) {
+        alertLine(/Unknown action|is not a function/.test(err.message) ? 'Update Code.gs to v2.13.0 to create recount tasks.' : 'Could not create the recount task: ' + err.message);
+      }).then(function () { btn.disabled = false; });
     }
     function recordsCsv() {
       var d = recs.data;
@@ -1475,6 +1517,7 @@
       });
       $('tr-q').addEventListener('input', function () { recs.q = $('tr-q').value; paintRecords(); });
       $('tr-csv').addEventListener('click', recordsCsv);
+      $('tr-recount-task').addEventListener('click', createRecountTasks);
       // Summary cards
       Array.prototype.forEach.call(document.querySelectorAll('[data-kpi]'), function (el) {
         var go = function () {
