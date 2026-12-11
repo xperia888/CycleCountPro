@@ -312,25 +312,32 @@
             <li>The <b>Records</b> window shows the latest count of each pallet: <b>All counted</b>, <b>Variances</b>, <b>Doubles</b>, <b>Not counted yet</b>; search by LP, SKU, location or counter; <b>Export CSV</b>.</li>
             <li><b>Diff = counted − remaining</b> (remaining = on hand − allocated). A pallet counted without an LP shows <i>No LP</i>; it is settled at item level.</li>
             <li><b>Double-counted pallets</b>: counted in two tasks or by two counters. The latest count is used; check which one is right.</li>
-            <li><b>Recount</b>: variances on pallets that picking touched since the list (WMS numbers changed, or the pallet left WMS). The app compares each count with WMS live at scan time; recount these after the wave to confirm.
-              For lists from Excel, the counter imports a <b>closing snapshot</b> (the same export at the end of the count): items whose quantity changed between the two exports and whose count matches neither go here too. The task card shows "Closing snapshot: N moved · M to recount".
-              <b>Create recount task</b> (on the Recount list) puts a RECOUNT task with only those pallets in the pool; its counts replace the first ones, and pallets that now match leave the list.</li>
+            <li><b>Recount</b>: counts that picking may have spoiled (see step 5).</li>
           </ul>
         </details>
-        <details><summary>5. Counters and activity</summary>
+        <details><summary>5. Picking during the count, and recounts</summary>
+          <ul>
+            <li><b>Lists pulled from WMS</b>: the app checks each pallet in WMS live when it is scanned. A variance on a pallet picking touched (WMS numbers changed since the list, or the pallet left WMS) goes on the <b>Recount</b> list.</li>
+            <li><b>Lists imported from Excel</b>: no live check. At the end of the count the counter imports a <b>closing snapshot</b> (the same export taken again; Task options → Import closing snapshot). Per item and location: unchanged → the count stands; changed and the count matches the start or the end quantity → OK; matches neither → <b>Recount</b>. The task card shows e.g. <i>Closing snapshot: 5 locations moved during count · 3 OK · 1 to recount · 1 not counted</i>.</li>
+            <li><b>Recount task</b>: task card → <b>Records</b> → <b>Recount</b> → <b>Create recount task</b>. A task marked RECOUNT with only those pallets goes to the pool (with a closing snapshot: every pallet of that item and location, at its end-of-count quantity). Counters pick it like any task.</li>
+            <li>Its counts replace the first ones: pallets that now match show <i>Recounted: OK</i> and leave the list; the rest show <i>Recounted: still differs</i> and stay, ready for another recount task. The card shows <i>N recounted</i>, and the RECOUNT task card says <i>recount of …</i>.</li>
+            <li>A newer closing snapshot is only needed if picking went on during the recount.</li>
+          </ul>
+        </details>
+        <details><summary>6. Counters and activity</summary>
           <ul>
             <li><b>Counters</b>: today's and total counts per counter; <b>Active now only</b> shows who counted in the last 15 minutes.</li>
             <li><b>Activity</b>: <b>Today</b> shows today's counts; <b>History</b> loads earlier days (<b>Load older</b> for more). <b>Search counter</b> filters by name.</li>
           </ul>
         </details>
-        <details><summary>6. Export and archive</summary>
+        <details><summary>7. Export and archive</summary>
           <ul>
             <li><b>Export counts…</b>: CSV of counted records for the selected warehouse, optionally one customer; latest count per pallet or every count.</li>
             <li><b>Archive…</b> moves counts and closed tasks older than 90 days to the yearly archive spreadsheet. Nothing is deleted.</li>
           </ul>
         </details>
-        <details><summary>7. Versions and updates</summary>
-          <p class="note">The version is next to the title, with the backend's (e.g. <i>v2.9.2 · backend v2.8.1</i>). The numbers may differ. Only when it or a window says <i>update Code.gs</i>: paste the latest Code.gs into the Apps Script project and deploy a new version.</p>
+        <details><summary>8. Versions and updates</summary>
+          <p class="note">The version is next to the title, with the backend's (e.g. <i>v2.13.0 · backend v2.13.0</i>). The numbers may differ. Only when it or a window says <i>update Code.gs</i>: paste the latest Code.gs into the Apps Script project and deploy a new version.</p>
         </details>
       </div>
     </section>
