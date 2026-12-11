@@ -52,7 +52,7 @@ var TASK_TIME_COLS = ['Created At', 'Started At', 'Completed At'];
 // Bumped when the JSON API changes. Clients check it (GET ?health=1) before sending
 // actions, so an outdated deployment is reported instead of misreading requests.
 var API_VERSION = 4;
-var CODE_VERSION = '2.8.1'; // keep in step with the app's version (index.html CCP_VERSION)
+var CODE_VERSION = '2.9.3'; // keep in step with the app's version (index.html CCP_VERSION)
 
 // ---------------------------------------------------------------------------
 // Web app entry points
@@ -778,18 +778,25 @@ function taskProgress_(lines, latestByLpn, expectedPallets, donePallets) {
   lines.forEach(function(l) {
     unitsTotal += l.w;
     if (isRowLp_(l.lpn)) {
-      var p = pool[l.itemId] = pool[l.itemId] || { need: 0, got: 0 };
-      p.need += l.w;
+      var p = pool[l.itemId] = pool[l.itemId] || { need: 0, got: 0, lines: 0, cnt: 0 };
+      p.need += l.w; p.lines++;
     } else if (latestByLpn[l.lpn]) unitsDone += l.w;
   });
   Object.keys(latestByLpn).forEach(function(lpn) {
     var r = latestByLpn[lpn];
     if (!(isRowLp_(lpn) || lpn.indexOf('NO-LP') === 0)) return;
     var p = pool[String(r.itemId || '').toUpperCase()];
-    if (p) p.got += r.counted;
+    if (p) { p.got += r.counted; p.cnt++; }
   });
   Object.keys(pool).forEach(function(k) { unitsDone += Math.min(pool[k].got, pool[k].need); });
-  if (!unitsTotal) return taskProgress_([], latestByLpn, expectedPallets || lines.length, donePallets);
+  if (!unitsTotal) {
+    // A list without quantities (e.g. item + location only): track lines. Each count of
+    // an item without an LP covers one of that item's lines.
+    var linesDone = 0;
+    lines.forEach(function(l) { if (!isRowLp_(l.lpn) && latestByLpn[l.lpn]) linesDone++; });
+    Object.keys(pool).forEach(function(k) { linesDone += Math.min(pool[k].cnt, pool[k].lines); });
+    return { mode: 'lines', done: linesDone, total: lines.length, pct: lines.length ? Math.round(linesDone / lines.length * 100) : 0 };
+  }
   return { mode: 'units', done: unitsDone, total: unitsTotal, pct: Math.round(unitsDone / unitsTotal * 100) };
 }
 
@@ -865,18 +872,26 @@ function getRecords(params) {
           remaining: r.length > 10 && r[10] !== '' && r[10] !== null ? Number(r[10]) : (Number(r[6]) || 0) - (Number(r[9]) || 0) };
         if (isRowLp_(lpn)) {
           var k = line.itemId.toUpperCase();
-          var p = pool[k] = pool[k] || { item: line, need: 0, got: 0, locs: {} };
-          p.need += line.onHand; p.locs[line.sysLocation] = true;
+          var p = pool[k] = pool[k] || { item: line, need: 0, got: 0, lines: 0, cnt: 0, locs: {} };
+          p.need += line.onHand; p.lines++; p.locs[line.sysLocation] = true;
         } else if (!byLpn[lpn]) notCounted.push(line);
       });
       Object.keys(byLpn).forEach(function(lpn) {
         var r = byLpn[lpn];
         if (!(isRowLp_(lpn) || r.noLp)) return;
         var p = pool[String(r.itemId || '').toUpperCase()];
-        if (p) p.got += r.counted;
+        if (p) { p.got += r.counted; p.cnt++; }
       });
       Object.keys(pool).forEach(function(k) {
         var p = pool[k];
+        if (!p.need) {
+          // Lines without a quantity: not counted while the item has fewer counts than lines.
+          if (p.cnt >= p.lines) return;
+          notCounted.push({ taskId: t.taskId, customerNo: t.customerNo, lpn: '(no LP, no qty)', itemId: p.item.itemId, itemName: p.item.itemName,
+            sysLocation: Object.keys(p.locs).filter(Boolean).slice(0, 6).join(', '), onHand: '', remaining: '',
+            linesLeft: p.lines - p.cnt, byQty: false, byLine: true });
+          return;
+        }
         if (p.got >= p.need) return;
         notCounted.push({ taskId: t.taskId, customerNo: t.customerNo, lpn: '(no LP)', itemId: p.item.itemId, itemName: p.item.itemName,
           sysLocation: Object.keys(p.locs).filter(Boolean).slice(0, 6).join(', '), onHand: p.need, remaining: p.need - p.got, byQty: true });
@@ -1045,7 +1060,7 @@ function summarizeCountGroup_(g, withItems) {
     var it = items[k] = items[k] || { itemId: k, itemName: '', sysPallets: 0, countedPallets: 0, noLpPallets: 0,
       extraPallets: 0, sysQty: 0, remQty: 0, countedQty: 0, countedRem: 0, uncountedRem: 0, locMismatch: 0, pending: [],
       unscanned: [], noLpRecs: [], pairedPallets: 0, pairedRem: 0,
-      lpW: 0, lpDoneW: 0, rowW: 0, rowGot: 0, rowRem: 0, rowLines: 0, rowLocs: {} };
+      lpW: 0, lpDoneW: 0, rowW: 0, rowGot: 0, rowRem: 0, rowLines: 0, rowCnt: 0, rowLocs: {} };
     if (!it.itemName && name && name !== k) it.itemName = name;
     return it;
   };
@@ -1061,7 +1076,7 @@ function summarizeCountGroup_(g, withItems) {
     if (b.row) {
       // A line without an LP: tracked by quantity per item (see below), not as a pallet.
       it.rowW += w; it.rowRem += b.rem; it.rowLines++; it.rowLocs[b.loc] = true;
-      if (c) { it.rowGot += c.counted; it.countedQty += c.counted; }
+      if (c) { it.rowGot += c.counted; it.rowCnt++; it.countedQty += c.counted; }
       return;
     }
     it.lpW += w; if (c) it.lpDoneW += w;
@@ -1086,7 +1101,7 @@ function summarizeCountGroup_(g, withItems) {
       it.noLpPallets++;
       // Counts without an LP fill the item's no-LP lines first; else they stand in for
       // unscanned pallets of the item.
-      if (it.rowW > 0) it.rowGot += c.counted; else it.noLpRecs.push(c);
+      if (it.rowLines > 0) { it.rowGot += c.counted; it.rowCnt++; } else it.noLpRecs.push(c);
     }
     else { it.extraPallets++; it.countedRem += c.remaining; } // found, but on no team's list
   });
@@ -1100,13 +1115,17 @@ function summarizeCountGroup_(g, withItems) {
     pairNoLp_(it);
     // Lines without an LP: the share of them covered by quantity counted (on-hand basis);
     // their remaining qty counts in that share, so a part-way count shows no false short.
-    var rowFrac = it.rowW > 0 ? Math.min(1, it.rowGot / it.rowW) : (it.rowLines ? 1 : 0);
+    // (lines without a quantity: one count of the item covers one line)
+    var rowFrac = it.rowW > 0 ? Math.min(1, it.rowGot / it.rowW) : (it.rowLines ? Math.min(1, it.rowCnt / it.rowLines) : 0);
     var rowCountedRem = Math.round(it.rowRem * rowFrac);
     it.rowDone = Math.min(it.rowGot, it.rowW);
     var lpPallets = it.sysPallets - it.rowLines;
     var covered = it.countedPallets + it.pairedPallets;
-    var done = (lpPallets ? covered >= lpPallets : true) && (it.rowLines ? it.rowGot >= it.rowW : true) && (it.sysPallets ? true : started);
+    var done = (lpPallets ? covered >= lpPallets : true) && (it.rowLines ? rowFrac >= 1 : true) && (it.sysPallets ? true : started);
     it.diff = !started ? null : it.countedQty - it.countedRem - it.pairedRem - rowCountedRem;
+    // Only lines without a quantity: nothing to compare against.
+    var noQty = it.rowLines > 0 && it.rowW === 0 && lpPallets === 0;
+    if (noQty) it.diff = null;
     if (it.rowLines) {
       it.rowTodo = Math.max(0, it.rowRem - rowCountedRem);
       if (it.rowTodo > 0 && it.pending.length < 40) {
@@ -1115,7 +1134,7 @@ function summarizeCountGroup_(g, withItems) {
     }
     // Pallet counts in the report: lines without an LP count by the covered share.
     it.countedPallets += Math.round(it.rowLines * rowFrac);
-    it.status = !started ? 'NOT_STARTED' : !done ? 'IN_PROGRESS' : it.diff === 0 ? 'MATCH' : it.diff < 0 ? 'SHORT' : 'OVER';
+    it.status = !started ? 'NOT_STARTED' : !done ? 'IN_PROGRESS' : noQty ? 'COUNTED' : it.diff === 0 ? 'MATCH' : it.diff < 0 ? 'SHORT' : 'OVER';
     s.items++; s.sysPallets += it.sysPallets; s.donePallets += covered + Math.round(it.rowLines * rowFrac); s.countedPallets += it.countedPallets;
     s.noLpPallets += it.noLpPallets; s.extraPallets += it.extraPallets; s.sysQty += it.sysQty; s.remQty += it.remQty;
     s.countedQty += it.countedQty; s.countedRem += it.countedRem + it.pairedRem + rowCountedRem; s.locMismatch += it.locMismatch;
@@ -1158,7 +1177,7 @@ function summarizeCountGroup_(g, withItems) {
   out.teams.forEach(function(t) { t.hasList = !!withList[t.taskId]; });
   if (withItems) {
     out.items = list.sort(function(a, b) {
-      var rank = { SHORT: 0, OVER: 1, IN_PROGRESS: 2, NOT_STARTED: 3, MATCH: 4 };
+      var rank = { SHORT: 0, OVER: 1, IN_PROGRESS: 2, NOT_STARTED: 3, COUNTED: 4, MATCH: 5 };
       return (rank[a.status] - rank[b.status]) || Math.abs(b.diff || 0) - Math.abs(a.diff || 0) || a.itemId.localeCompare(b.itemId);
     });
   }
