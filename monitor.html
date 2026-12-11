@@ -237,7 +237,7 @@
         </svg>
       </div>
       <div class="brand-text">
-        <h1>CycleCount<span>Pro</span> — Monitoring <small id="ver" class="mono" style="font-size:11px;opacity:.7" title="Monitor version / Sheet backend version">v2.9.3</small></h1>
+        <h1>CycleCount<span>Pro</span> — Monitoring <small id="ver" class="mono" style="font-size:11px;opacity:.7" title="Monitor version / Sheet backend version">v2.11.0</small></h1>
         <div class="sub">
           <select id="f-wh" class="wh-chip" title="Warehouse">
             <option value="">All warehouses</option>
@@ -312,6 +312,7 @@
             <li>The <b>Records</b> window shows the latest count of each pallet: <b>All counted</b>, <b>Variances</b>, <b>Doubles</b>, <b>Not counted yet</b>; search by LP, SKU, location or counter; <b>Export CSV</b>.</li>
             <li><b>Diff = counted − remaining</b> (remaining = on hand − allocated). A pallet counted without an LP shows <i>No LP</i>; it is settled at item level.</li>
             <li><b>Double-counted pallets</b>: counted in two tasks or by two counters. The latest count is used; check which one is right.</li>
+            <li><b>Recount</b>: variances on pallets that picking touched since the list (WMS numbers changed, or the pallet left WMS). The app compares each count with WMS live at scan time; recount these after the wave to confirm.</li>
           </ul>
         </details>
         <details><summary>5. Counters and activity</summary>
@@ -374,6 +375,7 @@
         <button class="tiny primary" data-tr-f="all" type="button">All counted</button>
         <button class="tiny" data-tr-f="diff" type="button">Variances</button>
         <button class="tiny" data-tr-f="double" type="button">Doubles</button>
+        <button class="tiny" data-tr-f="recount" type="button" title="Variances on pallets that picking touched (changed in WMS since the list, or gone from WMS): recount after the wave">Recount</button>
         <button class="tiny" data-tr-f="todo" type="button">Not counted yet</button>
         <input type="text" id="tr-q" placeholder="Search LP, SKU, location or counter" style="width:220px" />
         <button class="tiny" id="tr-csv" type="button">Export CSV</button>
@@ -520,8 +522,8 @@
     // An older backend does not know the monitor actions and would save each request as a
     // blank count row, so confirm its API version (GET ?health=1) before sending anything.
     var MIN_API_VERSION = 2;
-    var MONITOR_VERSION = '2.9.3';
-    var NEEDS_BACKEND = '2.9.3'; // lowest Code.gs version this monitor needs
+    var MONITOR_VERSION = '2.11.0';
+    var NEEDS_BACKEND = '2.11.0'; // lowest Code.gs version this monitor needs
     function versionLess(a, b) {
       var x = String(a || '0').split('.').map(Number), y = String(b || '0').split('.').map(Number);
       for (var i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) < (y[i] || 0); }
@@ -1008,6 +1010,8 @@
     // (summary cards). Latest count per pallet; filters All / Variances / Doubles / Not
     // counted yet. Reloads with each refresh while open. Read-only.
     var recs = { ids: [], label: '', data: null, filter: 'all', q: '', single: false };
+    // A variance on a pallet that picking touched since the list: recount after the wave.
+    function needsRecount(r) { return isDiff(r) && /changed|Not in WMS/i.test(r.qtySource || ''); }
     function isDiff(r) { return !r.noLp && (r.variance !== 0 || !!(r.actualLocation && r.sysLocation && r.actualLocation !== r.sysLocation)); }
     function openRecords(ids, label, filter, single) {
       recs = { ids: ids.slice(), label: label, data: null, filter: filter || 'all', q: '', single: !!single };
@@ -1053,6 +1057,7 @@
       return d.records.filter(function (r) {
         if (recs.filter === 'diff' && !isDiff(r)) return false;
         if (recs.filter === 'double' && !r.double) return false;
+        if (recs.filter === 'recount' && !needsRecount(r)) return false;
         return match(r);
       });
     }
@@ -1093,7 +1098,8 @@
           '<td class="num">' + (v.noLp ? '—' : v.remaining) + '</td><td class="num"><b>' + v.counted + '</b></td>' +
           (v.noLp ? '<td class="num muted">No LP</td>' : '<td class="num ' + (v.variance > 0 ? 'pos' : v.variance < 0 ? 'neg' : '') + '"><b>' + signed(v.variance) + '</b></td>') +
           '<td class="small mono">' + (moved ? esc(v.sysLocation) + ' → <b>' + esc(v.actualLocation) + '</b>' : esc(v.sysLocation || v.actualLocation)) + '</td>' +
-          '<td>' + esc(v.auditor) + '</td><td class="small">' + esc([v.reason, v.notes].filter(Boolean).join(' · ')) + '</td></tr>';
+          '<td>' + esc(v.auditor) + '</td><td class="small">' + esc([v.reason, v.notes].filter(Boolean).join(' · ')) +
+            (v.qtySource && v.qtySource !== 'List' ? '<div class="' + (needsRecount(v) ? 'neg' : 'muted') + '">' + esc(v.qtySource) + (needsRecount(v) ? ' · recount' : '') + '</div>' : '') + '</td></tr>';
       }).join('') + more : '<tr><td colspan="10" class="empty">Nothing here.</td></tr>';
     }
     function recordsCsv() {
@@ -1102,15 +1108,16 @@
       var rows = [];
       d.records.forEach(function (r) {
         rows.push([r.taskId, r.customerNo, 'Counted', r.ts ? new Date(r.ts).toLocaleString() : '', r.lpn, r.itemId, r.itemName, r.sysLocation, r.actualLocation,
-          r.noLp ? '' : r.remaining, r.counted, r.noLp ? 'No LP' : r.variance, isDiff(r) ? 'Yes' : '', r.double ? 'Yes' : '', r.auditor, r.times, r.reason, r.notes]);
+          r.noLp ? '' : r.remaining, r.counted, r.noLp ? 'No LP' : r.variance, isDiff(r) ? 'Yes' : '', r.double ? 'Yes' : '', r.auditor, r.times, r.reason, r.notes,
+          r.qtySource || '', needsRecount(r) ? 'Yes' : '']);
       });
       d.notCounted.forEach(function (p) {
         rows.push([p.taskId, p.customerNo, p.byQty ? 'Not counted (by quantity)' : 'Not counted', '', p.lpn, p.itemId, p.itemName, p.sysLocation, '',
-          p.remaining, '', '', '', '', '', 0, '', '']);
+          p.remaining, '', '', '', '', '', 0, '', '', '', '']);
       });
       csvDownload('records_' + (d.tasks && d.tasks.length === 1 ? d.tasks[0].taskId : d.tasks.length + '-tasks') + '_' + new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '') + '.csv',
         ['Task ID', 'Customer No', 'Status', 'Time', 'Pallet LP', 'Item ID', 'Description', 'Sys Location', 'Actual Location', 'Remaining', 'Counted',
-          'Diff (counted - remaining)', 'Variance', 'Double', 'Counter', 'Times Counted', 'Reason', 'Notes'], rows);
+          'Diff (counted - remaining)', 'Variance', 'Double', 'Counter', 'Times Counted', 'Reason', 'Notes', 'Qty Source', 'Recount'], rows);
     }
 
     // ----------------------------------------------------------------- counters

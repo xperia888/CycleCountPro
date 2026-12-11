@@ -20,7 +20,10 @@ var HEADERS = [
   'Timestamp', 'Warehouse ID', 'Auditor', 'Pallet LP', 'Inbound ID', 'PO No',
   'Sys Location', 'Actual Location', 'Item ID', 'Item Description',
   'Sys Actual', 'Allocation', 'Remaining', 'Counted Qty', 'Variance',
-  'Status', 'Reason', 'Notes', 'Record ID', 'Task ID', 'Customer No', 'Customer Name'
+  'Status', 'Reason', 'Notes', 'Record ID', 'Task ID', 'Customer No', 'Customer Name',
+  // Counting while picking: were Sys Actual / Allocation / Remaining checked in WMS live at
+  // count time (Live / Live (changed since list) / Not in WMS) or taken from the list (List)?
+  'Qty Source', 'List On Hand', 'List Remaining'
 ];
 var COL = {};
 HEADERS.forEach(function(h, i) { COL[h] = i; });
@@ -52,7 +55,7 @@ var TASK_TIME_COLS = ['Created At', 'Started At', 'Completed At'];
 // Bumped when the JSON API changes. Clients check it (GET ?health=1) before sending
 // actions, so an outdated deployment is reported instead of misreading requests.
 var API_VERSION = 4;
-var CODE_VERSION = '2.9.3'; // keep in step with the app's version (index.html CCP_VERSION)
+var CODE_VERSION = '2.11.0'; // keep in step with the app's version (index.html CCP_VERSION)
 
 // ---------------------------------------------------------------------------
 // Web app entry points
@@ -940,7 +943,7 @@ function getCountRecords(params) {
         var noLp = r.lpn.indexOf('NO-LP') === 0;
         return [r.ts, r.warehouseId, r.taskId, r.customerNo, r.customerName, r.lpn, r.itemId, r.itemName,
           r.sysLocation, r.actualLocation, r.sysActual, noLp ? '' : r.remaining, r.counted, noLp ? 'No LP' : r.variance,
-          r.auditor, r.reason, r.notes, times[r.taskId + '|' + r.warehouseId + '|' + r.lpn]];
+          r.auditor, r.reason, r.notes, times[r.taskId + '|' + r.warehouseId + '|' + r.lpn], r.qtySource];
       })
     };
   } catch (err) {
@@ -978,7 +981,8 @@ function parseAuditRow_(r) {
     notes: String(r[COL['Notes']] || ''),
     taskId: String(r[COL['Task ID']] || ''),
     customerNo: String(r[COL['Customer No']] || ''),
-    customerName: String(r[COL['Customer Name']] || '')
+    customerName: String(r[COL['Customer Name']] || ''),
+    qtySource: String(r[COL['Qty Source']] || '')
   };
 }
 
@@ -1767,7 +1771,10 @@ function buildRow_(r, recordId) {
     recordId || '',
     r.taskId || '',
     r.customerNo || '',
-    r.customerName || ''
+    r.customerName || '',
+    r.qtySource || '',
+    r.listActualQty === '' || r.listActualQty === undefined || r.listActualQty === null ? '' : Number(r.listActualQty),
+    r.listAvailQty === '' || r.listAvailQty === undefined || r.listAvailQty === null ? '' : Number(r.listAvailQty)
   ];
 }
 
