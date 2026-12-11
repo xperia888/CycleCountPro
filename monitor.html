@@ -237,7 +237,7 @@
         </svg>
       </div>
       <div class="brand-text">
-        <h1>CycleCount<span>Pro</span> — Monitoring <small id="ver" class="mono" style="font-size:11px;opacity:.7" title="Monitor version / Sheet backend version">v2.11.0</small></h1>
+        <h1>CycleCount<span>Pro</span> — Monitoring <small id="ver" class="mono" style="font-size:11px;opacity:.7" title="Monitor version / Sheet backend version">v2.13.0</small></h1>
         <div class="sub">
           <select id="f-wh" class="wh-chip" title="Warehouse">
             <option value="">All warehouses</option>
@@ -312,7 +312,8 @@
             <li>The <b>Records</b> window shows the latest count of each pallet: <b>All counted</b>, <b>Variances</b>, <b>Doubles</b>, <b>Not counted yet</b>; search by LP, SKU, location or counter; <b>Export CSV</b>.</li>
             <li><b>Diff = counted − remaining</b> (remaining = on hand − allocated). A pallet counted without an LP shows <i>No LP</i>; it is settled at item level.</li>
             <li><b>Double-counted pallets</b>: counted in two tasks or by two counters. The latest count is used; check which one is right.</li>
-            <li><b>Recount</b>: variances on pallets that picking touched since the list (WMS numbers changed, or the pallet left WMS). The app compares each count with WMS live at scan time; recount these after the wave to confirm.</li>
+            <li><b>Recount</b>: variances on pallets that picking touched since the list (WMS numbers changed, or the pallet left WMS). The app compares each count with WMS live at scan time; recount these after the wave to confirm.
+              For lists from Excel, the counter imports a <b>closing snapshot</b> (the same export at the end of the count): items whose quantity changed between the two exports and whose count matches neither go here too. The task card shows "Closing snapshot: N moved · M to recount".</li>
           </ul>
         </details>
         <details><summary>5. Counters and activity</summary>
@@ -522,8 +523,8 @@
     // An older backend does not know the monitor actions and would save each request as a
     // blank count row, so confirm its API version (GET ?health=1) before sending anything.
     var MIN_API_VERSION = 2;
-    var MONITOR_VERSION = '2.11.0';
-    var NEEDS_BACKEND = '2.11.0'; // lowest Code.gs version this monitor needs
+    var MONITOR_VERSION = '2.13.0';
+    var NEEDS_BACKEND = '2.13.0'; // lowest Code.gs version this monitor needs
     function versionLess(a, b) {
       var x = String(a || '0').split('.').map(Number), y = String(b || '0').split('.').map(Number);
       for (var i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) < (y[i] || 0); }
@@ -868,7 +869,8 @@
               (t.variances ? '<span class="neg">' + t.variances + ' variance' + (t.variances > 1 ? 's' : '') + '</span> · net ' + signed(t.netUnits) + ' units · ' : '') +
               (t.extra ? t.extra + ' not on list · ' : '') +
               (t.noLp ? t.noLp + ' without LP · ' : '') +
-              'last count ' + ago(t.lastActivity) + '</div></div>' +
+              'last count ' + ago(t.lastActivity) + '</div>' +
+            closingLine(t) + '</div>' +
           '<div class="actions">' +
             '<button class="tiny" data-act="records" data-id="' + esc(t.taskId) + '" title="Every pallet counted for this task, and the ones not counted yet">Records (' + t.counted + ')</button>' +
             (open && t.expected > 1 && !t.counted ? '<button class="tiny" data-act="split" data-id="' + esc(t.taskId) + '" title="Divide the pallet list by location into parts for several teams">Split…</button>' : '') +
@@ -1011,7 +1013,24 @@
     // counted yet. Reloads with each refresh while open. Read-only.
     var recs = { ids: [], label: '', data: null, filter: 'all', q: '', single: false };
     // A variance on a pallet that picking touched since the list: recount after the wave.
-    function needsRecount(r) { return isDiff(r) && /changed|Not in WMS/i.test(r.qtySource || ''); }
+    function needsRecount(r) {
+      if (/Moved during count: recount/i.test(r.qtySource || '')) return true;
+      if (/Moved during count: matches/i.test(r.qtySource || '')) return false;
+      return isDiff(r) && /changed|Not in WMS/i.test(r.qtySource || '');
+    }
+    // Lists from another system: result of the end-of-count export (closing snapshot).
+    function closingLine(t) {
+      var c = t.closing;
+      if (!c) return '';
+      var parts = [];
+      parts.push(c.moved ? c.moved + ' location' + (c.moved > 1 ? 's' : '') + ' moved during count' : 'nothing moved during count');
+      if (c.matchOpening + c.matchClosing) parts.push((c.matchOpening + c.matchClosing) + ' OK');
+      if (c.recount) parts.push('<span class="neg"><b>' + c.recount + ' to recount</b></span>');
+      var waiting = c.moved - c.movedCounted;
+      if (waiting > 0) parts.push(waiting + ' not counted');
+      return '<div class="small" style="margin-top:2px" title="Closing snapshot imported ' + esc(new Date(c.closingAt).toLocaleString()) +
+        '. Moved = different quantity in the opening and closing exports. OK = the count matches one of them.">Closing snapshot: ' + parts.join(' · ') + '</div>';
+    }
     function isDiff(r) { return !r.noLp && (r.variance !== 0 || !!(r.actualLocation && r.sysLocation && r.actualLocation !== r.sysLocation)); }
     function openRecords(ids, label, filter, single) {
       recs = { ids: ids.slice(), label: label, data: null, filter: filter || 'all', q: '', single: !!single };
@@ -1099,7 +1118,7 @@
           (v.noLp ? '<td class="num muted">No LP</td>' : '<td class="num ' + (v.variance > 0 ? 'pos' : v.variance < 0 ? 'neg' : '') + '"><b>' + signed(v.variance) + '</b></td>') +
           '<td class="small mono">' + (moved ? esc(v.sysLocation) + ' → <b>' + esc(v.actualLocation) + '</b>' : esc(v.sysLocation || v.actualLocation)) + '</td>' +
           '<td>' + esc(v.auditor) + '</td><td class="small">' + esc([v.reason, v.notes].filter(Boolean).join(' · ')) +
-            (v.qtySource && v.qtySource !== 'List' ? '<div class="' + (needsRecount(v) ? 'neg' : 'muted') + '">' + esc(v.qtySource) + (needsRecount(v) ? ' · recount' : '') + '</div>' : '') + '</td></tr>';
+            (v.qtySource && v.qtySource !== 'List' ? '<div class="' + (needsRecount(v) ? 'neg' : 'muted') + '">' + esc(v.qtySource) + (needsRecount(v) && !/recount$/i.test(v.qtySource) ? ' · recount' : '') + '</div>' : '') + '</td></tr>';
       }).join('') + more : '<tr><td colspan="10" class="empty">Nothing here.</td></tr>';
     }
     function recordsCsv() {
