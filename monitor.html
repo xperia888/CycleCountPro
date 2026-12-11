@@ -160,6 +160,13 @@
     .st-MATCH { color: var(--ok-text); } .st-SHORT, .st-OVER { color: var(--bad-text); font-weight: 800; }
     .st-IN_PROGRESS { color: var(--accent-text); } .st-NOT_STARTED { color: var(--muted); }
     .split-row input { width: 70px; }
+    /* ---------- Help ---------- */
+    #help-panel .help { padding: 0 16px 12px; font-size: 13px; line-height: 1.55; }
+    #help-panel details { border-top: 1px solid var(--row-line); }
+    #help-panel summary { cursor: pointer; font-weight: 800; padding: 9px 0; }
+    #help-panel ol, #help-panel ul { margin: 0 0 10px; padding-left: 20px; }
+    #help-panel li { margin: 2px 0; }
+    #help-panel .note { color: var(--muted); margin: 0 0 10px; }
     .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
     .overlay { position: fixed; inset: 0; background: var(--overlay); display: flex; align-items: center; justify-content: center;
       padding: 16px; z-index: 20; }
@@ -230,7 +237,7 @@
         </svg>
       </div>
       <div class="brand-text">
-        <h1>CycleCount<span>Pro</span> — Monitoring <small id="ver" class="mono" style="font-size:11px;opacity:.7" title="Monitor version / Sheet backend version">v2.8.1</small></h1>
+        <h1>CycleCount<span>Pro</span> — Monitoring <small id="ver" class="mono" style="font-size:11px;opacity:.7" title="Monitor version / Sheet backend version">v2.9.2</small></h1>
         <div class="sub">
           <select id="f-wh" class="wh-chip" title="Warehouse">
             <option value="">All warehouses</option>
@@ -267,9 +274,63 @@
       <button id="refresh-btn" class="ghost" type="button">Refresh</button>
       <button id="export-btn" class="ghost" type="button" title="Download counted records as a spreadsheet (CSV)">Export counts…</button>
       <button id="archive-btn" class="ghost" type="button" title="Move counts and closed tasks older than 90 days to the archive spreadsheet">Archive…</button>
+      <button id="help-btn" class="ghost" type="button" title="How to use the monitoring center">Help</button>
       <button id="lock-btn" class="ghost" type="button" title="Forget the access code on this device">Lock</button>
       <button id="assign-btn" class="primary" type="button">+ Add task</button>
     </div>
+
+    <section class="panel hidden" id="help-panel">
+      <h2>How to use the monitoring center
+        <span style="margin-left:auto"></span><button class="tiny" id="help-close" type="button">Close</button></h2>
+      <div class="help">
+        <details open><summary>1. Open the monitor</summary>
+          <ol>
+            <li>Enter the access code and tap <b>Open monitor</b>. With <b>Remember on this device</b> it stays open after a refresh.</li>
+            <li><b>Lock</b> forgets the code on this device (use it on shared computers).</li>
+            <li>The page refreshes every 30 s (<b>Auto refresh</b>); <b>Refresh</b> updates now. Choose the warehouse at the top left.</li>
+          </ol>
+        </details>
+        <details><summary>2. Create tasks for the teams</summary>
+          <ol>
+            <li><b>+ Add task</b>: warehouse, Customer No., optional name, locations and notes, then <b>Create task</b>. It goes to the <b>pool</b>; any counter signed in to the app can pick it.</li>
+            <li><b>Several teams on one customer</b>: once the task has its inventory list (a counter pulled it from WMS or imported a file), tap <b>Split…</b> on the task card, choose the number of parts, <b>Split</b>. Each part covers a range of locations and goes to the pool; the original task is cancelled. Only before counting starts.</li>
+            <li><b>Reassign</b> gives a task to a counter by WMS user name; leave it blank to put it back in the pool.</li>
+            <li><b>Complete</b>, <b>Cancel</b> and <b>Reopen</b> ask for a second tap to confirm.</li>
+          </ol>
+        </details>
+        <details><summary>3. Follow the counting</summary>
+          <ul>
+            <li><b>Summary cards</b> (top) cover the tasks shown. Tap one: <b>Counted</b> → all records, <b>Variances</b> → records with a difference, <b>Doubles</b> → pallets counted twice, <b>Progress</b> → not counted yet, <b>Active tasks</b> → task list, <b>Counters</b> → who is counting now.</li>
+            <li><b>Customer count progress</b>: all teams on one customer together, against the inventory they pulled or imported: pallets (or units, for lists without LPs), remaining, counted, <b>Diff so far = counted − remaining</b>, still to count, and each team's part. <b>Item report</b> lists every SKU (filters, search, Export CSV).</li>
+            <li><b>Task cards</b>: progress, counter, and <b>Records (N)</b> for every pallet counted in that task.</li>
+            <li><b>Show completed</b> includes finished tasks in the cards and lists.</li>
+            <li>When a counter marks a task complete, an alert with a chime appears (top right) until you tap <b>OK</b>.</li>
+          </ul>
+        </details>
+        <details><summary>4. Records, variances and doubles</summary>
+          <ul>
+            <li>The <b>Records</b> window shows the latest count of each pallet: <b>All counted</b>, <b>Variances</b>, <b>Doubles</b>, <b>Not counted yet</b>; search by LP, SKU, location or counter; <b>Export CSV</b>.</li>
+            <li><b>Diff = counted − remaining</b> (remaining = on hand − allocated). A pallet counted without an LP shows <i>No LP</i>; it is settled at item level.</li>
+            <li><b>Double-counted pallets</b>: counted in two tasks or by two counters. The latest count is used; check which one is right.</li>
+          </ul>
+        </details>
+        <details><summary>5. Counters and activity</summary>
+          <ul>
+            <li><b>Counters</b>: today's and total counts per counter; <b>Active now only</b> shows who counted in the last 15 minutes.</li>
+            <li><b>Activity</b>: <b>Today</b> shows today's counts; <b>History</b> loads earlier days (<b>Load older</b> for more). <b>Search counter</b> filters by name.</li>
+          </ul>
+        </details>
+        <details><summary>6. Export and archive</summary>
+          <ul>
+            <li><b>Export counts…</b>: CSV of counted records for the selected warehouse, optionally one customer; latest count per pallet or every count.</li>
+            <li><b>Archive…</b> moves counts and closed tasks older than 90 days to the yearly archive spreadsheet. Nothing is deleted.</li>
+          </ul>
+        </details>
+        <details><summary>7. Versions and updates</summary>
+          <p class="note">The version is next to the title, with the backend's (e.g. <i>v2.9.2 · backend v2.8.1</i>). The numbers may differ. Only when it or a window says <i>update Code.gs</i>: paste the latest Code.gs into the Apps Script project and deploy a new version.</p>
+        </details>
+      </div>
+    </section>
 
     <section class="panel hidden" id="export-panel">
       <h2>Export counted records</h2>
@@ -458,7 +519,13 @@
     // An older backend does not know the monitor actions and would save each request as a
     // blank count row, so confirm its API version (GET ?health=1) before sending anything.
     var MIN_API_VERSION = 2;
-    var MONITOR_VERSION = '2.8.1';
+    var MONITOR_VERSION = '2.9.2';
+    var NEEDS_BACKEND = '2.8.1'; // lowest Code.gs version this monitor needs
+    function versionLess(a, b) {
+      var x = String(a || '0').split('.').map(Number), y = String(b || '0').split('.').map(Number);
+      for (var i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) < (y[i] || 0); }
+      return false;
+    }
     var backendChecked = null;
     var OUTDATED_MSG = 'The Apps Script backend is an older version. In Apps Script, paste the latest Code.gs, '
       + 'then Deploy, Manage deployments, Edit, New version.';
@@ -471,7 +538,10 @@
           var h;
           try { h = JSON.parse(text); } catch (e) { throw new Error('Could not reach the Apps Script backend (check the deployment access is "Anyone").'); }
           if (!(Number(h.apiVersion) >= MIN_API_VERSION)) throw new Error(OUTDATED_MSG);
-          $('ver').textContent = 'v' + MONITOR_VERSION + (h.version ? (h.version === MONITOR_VERSION ? '' : ' · backend v' + h.version) : ' · backend older than v2.6.0');
+          // Show the backend's version; ask for an update only when it is older than needed.
+          $('ver').textContent = 'v' + MONITOR_VERSION + (h.version
+            ? ' · backend v' + h.version + (versionLess(h.version, NEEDS_BACKEND) ? ' (update Code.gs to v' + NEEDS_BACKEND + ')' : '')
+            : ' · backend older than v2.6.0 (update Code.gs)');
           return h;
         });
       backendChecked.catch(function () { backendChecked = null; }); // retry the check next time
@@ -1409,6 +1479,12 @@
       });
       $('act-more').addEventListener('click', function () { loadHistory(true); });
       $('export-btn').addEventListener('click', openExport);
+      $('help-btn').addEventListener('click', function () {
+        var hp = $('help-panel');
+        hp.classList.toggle('hidden');
+        if (!hp.classList.contains('hidden')) hp.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+      $('help-close').addEventListener('click', function () { $('help-panel').classList.add('hidden'); });
       $('ex-go').addEventListener('click', runExport);
       $('ex-close').addEventListener('click', function () { $('export-panel').classList.add('hidden'); });
       $('f-wh').addEventListener('change', function () { $('ex-wh').textContent = $('f-wh').value || 'All warehouses'; });
