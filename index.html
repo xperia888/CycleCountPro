@@ -18,14 +18,14 @@
   </script>
   <script>
     // Startup diagnostics: show any script error on screen (no console on PDAs / Apps Script).
-    window.CCP_VERSION = '2.9.2';
-    window.CCP_NEEDS_BACKEND = '2.8.1'; // lowest Code.gs version this app needs
+    window.CCP_VERSION = '2.9.3';
+    window.CCP_NEEDS_BACKEND = '2.9.3'; // lowest Code.gs version this app needs
     window.versionLess = (a, b) => {
       const x = String(a || '0').split('.').map(Number), y = String(b || '0').split('.').map(Number);
       for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) < (y[i] || 0); }
       return false;
     };
-    window.CCP_BUILD = '2026-12-10.1';
+    window.CCP_BUILD = '2026-12-10.2';
     window.__ccpShowError = function (msg) {
       try {
         var box = document.getElementById('ccp-error-banner');
@@ -176,7 +176,7 @@
         </div>
         <div class="min-w-0 flex-1">
           <div class="flex items-center gap-1.5 flex-wrap">
-            <h1 class="font-extrabold text-xs sm:text-base tracking-tight text-white whitespace-nowrap">CycleCount<span class="text-amber-400">Pro</span> <span class="inline-flex items-center px-1.5 py-0.2 rounded text-[10px] font-mono font-extrabold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 align-middle" title="App version">v2.9.2</span></h1>
+            <h1 class="font-extrabold text-xs sm:text-base tracking-tight text-white whitespace-nowrap">CycleCount<span class="text-amber-400">Pro</span> <span class="inline-flex items-center px-1.5 py-0.2 rounded text-[10px] font-mono font-extrabold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 align-middle" title="App version">v2.9.3</span></h1>
             <select id="header-wh-select" title="Active Warehouse ID (warehouseId)" class="bg-sky-500/20 text-sky-300 font-mono text-[11px] font-extrabold px-1.5 py-0.5 rounded border border-sky-500/40 focus:outline-none min-w-0 max-w-[130px] sm:max-w-none shrink">
               <option value="ONUS-ONT">ONUS-ONT</option>
               <option value="ONUS-Chino">ONUS-Chino</option>
@@ -609,7 +609,7 @@
       </div>
     </div>
   </main>
-  <div class="text-center text-[10px] text-slate-400 py-1 no-print">CycleCount Pro v<span id="ccp-version-label">2.9.2</span> · build <span id="ccp-build-label">2026-12-10.1</span> · Sheet backend <span id="ccp-backend-label">not checked</span>
+  <div class="text-center text-[10px] text-slate-400 py-1 no-print">CycleCount Pro v<span id="ccp-version-label">2.9.3</span> · build <span id="ccp-build-label">2026-12-10.2</span> · Sheet backend <span id="ccp-backend-label">not checked</span>
     · <button id="lite-mode-btn" type="button" class="underline" title="Lite mode for old or slow devices: Auto / On / Off">Lite mode</button></div>
 
   <!-- ======================================================================= -->
@@ -4336,11 +4336,29 @@
         if (p) p.got += Number(i.actualQty) || 0;
       });
       pool.forEach(p => { done += Math.min(p.got, p.need); });
-      if (!total) return { mode: 'pallets', done: lines.filter(i => i.counted).length, total: lines.length, pct: lines.length ? Math.round(lines.filter(i => i.counted).length / lines.length * 100) : 0 };
+      if (!total) {
+        // A list without quantities: track lines; each count of an item without an LP
+        // covers one of that item's lines (same rule as the monitor).
+        const need = new Map(), cnt = new Map();
+        let done = 0;
+        lines.forEach(i => {
+          if (!isRowLine(i)) { if (i.counted) done++; return; }
+          const k = String(i.itemId || '').toUpperCase();
+          need.set(k, (need.get(k) || 0) + 1);
+          if (i.counted) cnt.set(k, (cnt.get(k) || 0) + 1);
+        });
+        items.filter(i => isStandaloneNoLp(i) && i.counted).forEach(i => {
+          const k = String(i.itemId || '').toUpperCase();
+          if (need.has(k)) cnt.set(k, (cnt.get(k) || 0) + 1);
+        });
+        need.forEach((n, k) => { done += Math.min(n, cnt.get(k) || 0); });
+        return { mode: 'lines', done, total: lines.length, pct: lines.length ? Math.round(done / lines.length * 100) : 0 };
+      }
       return { mode: 'units', done, total, pct: Math.round(done / total * 100) };
     }
     function progressLabel(p) {
-      return p.mode === 'units' ? `${p.done.toLocaleString()}/${p.total.toLocaleString()} units` : `${p.done}/${p.total}`;
+      return p.mode === 'units' ? `${p.done.toLocaleString()}/${p.total.toLocaleString()} units`
+        : p.mode === 'lines' ? `${p.done}/${p.total} lines` : `${p.done}/${p.total}`;
     }
 
     // A pallet counted without an LP label and not linked to a listed pallet (NO-LP-…).
@@ -4878,6 +4896,11 @@
           if (locInp && !locInp.value && bays[0]) locInp.value = bays[0];
         } else {
           summaryBox?.classList.add('hidden');
+          // Say why nothing shows: the task has no list, or the item isn't on it.
+          const listed = state.items.filter(i => !isStandaloneNoLp(i) && !i.draftBlind).length;
+          showToast(listed
+            ? `${rawCode} is not on this task's inventory list (${listed.toLocaleString()} lines). You can still count it: it is saved as found.`
+            : `This task has no inventory list, so items can't be looked up. Pick the task that has the list, or load it (Task options → Pull this customer from WMS, or Import). You can still count: the item is saved as found.`, 'warn');
         }
         document.getElementById('nolp-location-input')?.focus();
       });

@@ -158,7 +158,7 @@
     .cp-items .scroll { max-height: 460px; }
     .cp-items td.pend { font-size: 11px; color: var(--muted); max-width: 260px; }
     .st-MATCH { color: var(--ok-text); } .st-SHORT, .st-OVER { color: var(--bad-text); font-weight: 800; }
-    .st-IN_PROGRESS { color: var(--accent-text); } .st-NOT_STARTED { color: var(--muted); }
+    .st-IN_PROGRESS { color: var(--accent-text); } .st-NOT_STARTED { color: var(--muted); } .st-COUNTED { color: var(--ok-text); }
     .split-row input { width: 70px; }
     /* ---------- Help ---------- */
     #help-panel .help { padding: 0 16px 12px; font-size: 13px; line-height: 1.55; }
@@ -237,7 +237,7 @@
         </svg>
       </div>
       <div class="brand-text">
-        <h1>CycleCount<span>Pro</span> — Monitoring <small id="ver" class="mono" style="font-size:11px;opacity:.7" title="Monitor version / Sheet backend version">v2.9.2</small></h1>
+        <h1>CycleCount<span>Pro</span> — Monitoring <small id="ver" class="mono" style="font-size:11px;opacity:.7" title="Monitor version / Sheet backend version">v2.9.3</small></h1>
         <div class="sub">
           <select id="f-wh" class="wh-chip" title="Warehouse">
             <option value="">All warehouses</option>
@@ -475,6 +475,7 @@
     window.progressTextOf = function (t) { return progressText(t); };
     function progressText(t) {
       var pct = Math.round(progressFrac(t) * 100);
+      if (t.progressMode === 'lines') return fmtN(t.progressDone) + ' / ' + fmtN(t.progressTotal) + ' lines (' + pct + '%) · list has no quantities';
       if (t.progressMode === 'units') return fmtN(t.progressDone) + ' / ' + fmtN(t.progressTotal) + ' units (' + pct + '%) · ' + t.counted + ' counts';
       return doneOf(t) + ' / ' + t.expected + ' pallets (' + pct + '%)';
     }
@@ -519,8 +520,8 @@
     // An older backend does not know the monitor actions and would save each request as a
     // blank count row, so confirm its API version (GET ?health=1) before sending anything.
     var MIN_API_VERSION = 2;
-    var MONITOR_VERSION = '2.9.2';
-    var NEEDS_BACKEND = '2.8.1'; // lowest Code.gs version this monitor needs
+    var MONITOR_VERSION = '2.9.3';
+    var NEEDS_BACKEND = '2.9.3'; // lowest Code.gs version this monitor needs
     function versionLess(a, b) {
       var x = String(a || '0').split('.').map(Number), y = String(b || '0').split('.').map(Number);
       for (var i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) < (y[i] || 0); }
@@ -1077,8 +1078,9 @@
         $('tr-body').innerHTML = shownRows.length ? shownRows.map(function (p) {
           return '<tr>' + taskCell(p) + '<td class="mono">' + esc(p.lpn) + (p.byQty ? '<div class="small muted">tracked by quantity</div>' : '') + '</td>' +
             '<td class="small"><span class="mono">' + esc(p.itemId) + '</span><div class="muted">' + esc(p.itemName) + '</div></td>' +
-            '<td class="mono small">' + esc(p.sysLocation) + '</td><td class="num">' + fmtN(p.onHand) + '</td>' +
-            '<td class="num">' + fmtN(p.remaining) + (p.byQty ? '<div class="small muted">still to count</div>' : '') + '</td></tr>';
+            '<td class="mono small">' + esc(p.sysLocation) + '</td><td class="num">' + (p.byLine ? '—' : fmtN(p.onHand)) + '</td>' +
+            '<td class="num">' + (p.byLine ? p.linesLeft + ' line' + (p.linesLeft > 1 ? 's' : '') + '<div class="small muted">no quantity in the list</div>'
+              : fmtN(p.remaining) + (p.byQty ? '<div class="small muted">still to count</div>' : '')) + '</td></tr>';
         }).join('') + more : '<tr><td colspan="6" class="empty">Nothing here.</td></tr>';
         return;
       }
@@ -1194,7 +1196,7 @@
     // reloaded on each refresh while it stays open.
     var cpOpen = {};    // key -> { filter, q }
     var cpItems = {};   // key -> last item report
-    var CP_STATUS = { SHORT: 'Short', OVER: 'Over', IN_PROGRESS: 'Counting', NOT_STARTED: 'Not started', MATCH: 'Match' };
+    var CP_STATUS = { SHORT: 'Short', OVER: 'Over', IN_PROGRESS: 'Counting', NOT_STARTED: 'Not started', MATCH: 'Match', COUNTED: 'Counted (no qty)' };
     function fmtN(n) { return (Number(n) || 0).toLocaleString(); }
     function cpStat(label, value, sub, cls) {
       return '<div class="cp-stat"><div class="l">' + label + '</div><div class="v ' + (cls || '') + '">' + value + '</div>' +
