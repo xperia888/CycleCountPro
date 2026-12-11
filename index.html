@@ -18,14 +18,14 @@
   </script>
   <script>
     // Startup diagnostics: show any script error on screen (no console on PDAs / Apps Script).
-    window.CCP_VERSION = '2.13.0';
-    window.CCP_NEEDS_BACKEND = '2.13.0'; // lowest Code.gs version this app needs
+    window.CCP_VERSION = '2.14.0';
+    window.CCP_NEEDS_BACKEND = '2.14.0'; // lowest Code.gs version this app needs
     window.versionLess = (a, b) => {
       const x = String(a || '0').split('.').map(Number), y = String(b || '0').split('.').map(Number);
       for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) < (y[i] || 0); }
       return false;
     };
-    window.CCP_BUILD = '2026-12-11.2';
+    window.CCP_BUILD = '2026-12-11.3';
     window.__ccpShowError = function (msg) {
       try {
         var box = document.getElementById('ccp-error-banner');
@@ -176,7 +176,7 @@
         </div>
         <div class="min-w-0 flex-1">
           <div class="flex items-center gap-1.5 flex-wrap">
-            <h1 class="font-extrabold text-xs sm:text-base tracking-tight text-white whitespace-nowrap">CycleCount<span class="text-amber-400">Pro</span> <span class="inline-flex items-center px-1.5 py-0.2 rounded text-[10px] font-mono font-extrabold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 align-middle" title="App version">v2.13.0</span></h1>
+            <h1 class="font-extrabold text-xs sm:text-base tracking-tight text-white whitespace-nowrap">CycleCount<span class="text-amber-400">Pro</span> <span class="inline-flex items-center px-1.5 py-0.2 rounded text-[10px] font-mono font-extrabold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 align-middle" title="App version">v2.14.0</span></h1>
             <select id="header-wh-select" title="Active Warehouse ID (warehouseId)" class="bg-sky-500/20 text-sky-300 font-mono text-[11px] font-extrabold px-1.5 py-0.5 rounded border border-sky-500/40 focus:outline-none min-w-0 max-w-[130px] sm:max-w-none shrink">
               <option value="ONUS-ONT">ONUS-ONT</option>
               <option value="ONUS-Chino">ONUS-Chino</option>
@@ -633,7 +633,7 @@
       </div>
     </div>
   </main>
-  <div class="text-center text-[10px] text-slate-400 py-1 no-print">CycleCount Pro v<span id="ccp-version-label">2.13.0</span> · build <span id="ccp-build-label">2026-12-11.2</span> · Sheet backend <span id="ccp-backend-label">not checked</span>
+  <div class="text-center text-[10px] text-slate-400 py-1 no-print">CycleCount Pro v<span id="ccp-version-label">2.14.0</span> · build <span id="ccp-build-label">2026-12-11.3</span> · Sheet backend <span id="ccp-backend-label">not checked</span>
     · <button id="lite-mode-btn" type="button" class="underline" title="Lite mode for old or slow devices: Auto / On / Off">Lite mode</button></div>
 
   <!-- ======================================================================= -->
@@ -719,6 +719,8 @@
             <li><b>Task has a list</b> (made from a file, or split into parts): the pallets download when you pick it. Nothing else to do.</li>
             <li><b>From WMS</b>: in the task window tap <b>Pull this customer from WMS</b>, then <b>Query Live WMS Inventory</b>. A split part keeps only its own locations.</li>
             <li><b>From a file</b> (Excel/CSV, any layout): tap <b>Import</b>, choose the file, drag each column to its field (LP, Location, Item, Qty…), then <b>Import</b>. The app remembers the matching for that layout.</li>
+            <li>A line can list <b>several storage locations separated by commas</b> (e.g. <span class="font-mono">S012, S013, S014</span>): the quantity is their total. The line shows at each of those locations (location first, Walk mode), and a count at any of them is no location change. <b>Download .XLS Import Template</b> has an example.</li>
+            <li><b>Another device or counter continues the task</b>: the counts already saved for it load when the task is picked, and every few minutes while counting.</li>
           </ul>
         </details>
         <details><summary class="cursor-pointer select-none font-bold text-sm py-2">4. Count a pallet (with an LP label)</summary>
@@ -803,7 +805,7 @@
             <li><b>No signal?</b> Keep counting. Counts are kept on the device and sent to the Google Sheet when the connection is back (green <b>Sheet</b> dot). Don't clear the browser's data while counts are waiting.</li>
             <li><b>Old or slow device</b> (e.g. Zebra TC56): <b>Lite mode</b> at the bottom of the page (Auto / On / Off) turns off effects; the pallet table opens with <b>Show pallet table</b>.</li>
             <li>🔊 turns the scan beep on/off; 🌙 switches light/dark.</li>
-            <li>The version is at the top (e.g. v2.13.0), and at the bottom with the Sheet backend's version. If the bottom line says <i>update Code.gs</i>, tell your supervisor.</li>
+            <li>The version is at the top (e.g. v2.14.0), and at the bottom with the Sheet backend's version. If the bottom line says <i>update Code.gs</i>, tell your supervisor.</li>
           </ul>
         </details>
       </div>
@@ -1825,6 +1827,19 @@
         'Allocation': 4,
         'Available Stock': 20,
         'Warehouse ID': 'ONUS-ONT'
+      },
+      {
+        // No LP, spread over several locations (separated by commas); qty is their total.
+        'Customer NO.': 'ONUS-001',
+        'Customer Name': 'Etekcity Corp',
+        'loction': 'S012, S013, S014',
+        'item ID': 'HEACAFLVNUS0020A',
+        'pallet_no': '',
+        'Short Description': 'Air Purifier Replacement Filter (3 locations)',
+        'Actual Stock': 120,
+        'Allocation': 0,
+        'Available Stock': 120,
+        'Warehouse ID': 'ONUS-ONT'
       }
     ];
 
@@ -2166,7 +2181,7 @@
           sysAllocQty: item.sysAllocQty || 0,
           sysAvailQty: item.sysAvailQty || 0,
           actualQty: item.actualQty ?? 0,
-          status: (item.actualQty - (item.sysActualQty || 0)) === 0 && (item.actualLocation || item.sysLocation) === item.sysLocation ? 'Matched' : 'Variance',
+          status: (item.actualQty - (item.sysActualQty || 0)) === 0 && (!item.actualLocation || !item.sysLocation || atLoc(item, item.actualLocation) || item.actualLocation === item.sysLocation) ? 'Matched' : 'Variance',
           reasonCode: item.reasonCode || '',
           notes: item.notes || '',
           taskId: getActiveTask()?.taskId || '',
@@ -2574,12 +2589,13 @@
         let task = this.tasks.find(t => t.taskId === taskId);
         if (!task) return;
         if (getActiveTask()?.taskId === taskId) return;
-        let stored = [];
+        let stored = [], serverCounts = [];
         try {
           const res = await callServer('claimTask', { taskId, counter: counterNames() });
           if (!res?.ok) throw new Error(res?.error || 'Could not pick the task');
           task = res.task || task;
           stored = Array.isArray(res.items) ? res.items : [];
+          serverCounts = Array.isArray(res.counts) ? res.counts : [];
         } catch (err) {
           const msg = /Unknown action/.test(err.message)
             ? 'The Google Sheet backend is older than this app. Update Code.gs and deploy a new version.'
@@ -2610,13 +2626,23 @@
           saveState();
           renderAll();
         }
+        // Counts already saved for this task on other devices or by other counters.
+        const merged = applyServerCounts(serverCounts);
+        if (merged) { saveState(); renderAll(); }
+        this.countsSyncedAt = Date.now();
+        const mergedNote = merged ? ` ${merged.toLocaleString()} count${merged === 1 ? '' : 's'} already saved for this task loaded.` : '';
         const i = this.tasks.findIndex(t => t.taskId === task.taskId);
         if (i !== -1) this.tasks[i] = task;
         this.renderModal();
         if (trimmed) this.uploadExpected();
         if (downloaded) {
           this.feedback(`Picked ${task.customerNo} (${task.taskId}) with its ${downloaded.toLocaleString()} pallets`
-            + `${range ? ` (${range.from} – ${range.to})` : ''}. Close this window and start counting.`, 'success');
+            + `${range ? ` (${range.from} – ${range.to})` : ''}.${mergedNote} Close this window and start counting.`, 'success');
+          return;
+        }
+        if (merged) {
+          this.feedback(`Continuing ${task.customerNo}.${mergedNote}`, 'success');
+          this.afterCarry();
           return;
         }
         if (trimmed) {
@@ -2632,6 +2658,22 @@
             ? `Continuing ${task.customerNo}. ${state.items.length} pallets loaded on this device.`
             : `Picked ${task.customerNo}. Next: pull this customer from WMS.`, 'success');
         this.afterCarry();
+      },
+
+      // Brings in counts of the active task saved from other devices (e.g. a teammate on
+      // the same task, or this task counted earlier on another device). Quiet; throttled.
+      async syncCounts(force = false) {
+        const task = getActiveTask();
+        if (!task || !authSession.token || !navigator.onLine) return 0;
+        if (!force && Date.now() - (this.countsSyncedAt || 0) < 60000) return 0;
+        this.countsSyncedAt = Date.now();
+        try {
+          const res = await callServer('getTaskCounts', { taskId: task.taskId });
+          if (!res?.ok || getActiveTask()?.taskId !== task.taskId) return 0;
+          const n = applyServerCounts(res.counts);
+          if (n) { saveState(); renderAll(); showToast(`${n} count${n === 1 ? '' : 's'} from other devices loaded.`, 'info'); }
+          return n;
+        } catch (e) { return 0; }
       },
 
       // Divide the current task's pallets by location into parts; each part goes to the
@@ -3830,7 +3872,7 @@
       return (rows || []).map((r, idx) => {
         // An empty LP cell counts as no LP: the line gets a placeholder ROW-n.
         const lpn = (String(r['pallet_no'] ?? r['Pallet LP'] ?? r['LPN'] ?? r['lpn'] ?? '').trim() || `ROW-${idx + 1}`).toUpperCase();
-        const sysLoc = String(r['location'] ?? r['loction'] ?? r['Location'] ?? r['Sys Location'] ?? r['storage_code'] ?? '').trim().toUpperCase();
+        const sysLoc = normLocs(r['location'] ?? r['loction'] ?? r['Location'] ?? r['Sys Location'] ?? r['storage_code'] ?? '');
         const itemId = String(r['item ID'] ?? r['Item ID'] ?? r['SKU'] ?? r['product_code'] ?? '').trim().toUpperCase();
         const itemName = String(r['Short Description'] ?? r['Item Description'] ?? r['Item Name'] ?? r['product_name'] ?? itemId).trim();
         const sysActual = toQty(r['Actual Stock'] ?? r['Sys Actual'] ?? r['System Qty'] ?? r['actual_qty'] ?? 0) || 0;
@@ -4268,7 +4310,7 @@
           const byItem = new Map();
           rows.forEach(r => { const k = String(r.product_code || '').toUpperCase(); if (!byItem.has(k)) byItem.set(k, r); });
           state.items.forEach(i => {
-            if (i.draftBlind || isStandaloneNoLp(i) || String(i.sysLocation || '').toUpperCase() !== loc) return;
+            if (i.draftBlind || isStandaloneNoLp(i) || !atLoc(i, loc)) return;
             if (i.counted || isRowLine(i)) {
               // Counted pallets and lines without an LP keep their numbers; they only get
               // the item's carton data (for the line count).
@@ -4330,7 +4372,7 @@
       // The qty box starts with the on-hand number: follow the live one until typed in.
       if (qty && !qty.dataset.touched && !item.counted) qty.value = item.sysActualQty;
       const loc = document.getElementById('phys-loc-input');
-      if (loc && !loc.dataset.touched && !item.counted) loc.value = item.actualLocation && item.actualLocation !== item.listLocation ? item.actualLocation : item.sysLocation;
+      if (loc && !loc.dataset.touched && !item.counted) loc.value = item.actualLocation && item.actualLocation !== item.listLocation && item.actualLocation !== item.sysLocation ? item.actualLocation : (locsOf(item.sysLocation).length > 1 ? '' : item.sysLocation);
       updateLiveCountVarianceBadges();
     }
 
@@ -4343,7 +4385,7 @@
     function lineLps(loc, itemId) {
       loc = String(loc || '').toUpperCase(); itemId = String(itemId || '').toUpperCase();
       return state.items.filter(i => !i.draftBlind && !isStandaloneNoLp(i) && !isRowLine(i) &&
-        String(i.sysLocation || '').toUpperCase() === loc && String(i.itemId || '').toUpperCase() === itemId);
+        atLoc(i, loc) && String(i.itemId || '').toUpperCase() === itemId);
     }
     // Offer the line count when a location holds 2+ pallets of the item.
     function lineOffer(loc, itemId) {
@@ -4552,7 +4594,10 @@
       const notesInput = document.getElementById('phys-notes-input');
 
       qtyInput.value = item.counted && item.actualQty !== null ? item.actualQty : item.sysActualQty;
-      locInput.value = item.actualLocation || item.sysLocation || '';
+      // Several listed locations: the counter scans the one the pallet is in.
+      const multiLoc = locsOf(item.sysLocation).length > 1;
+      locInput.value = item.counted ? (item.actualLocation || '') : multiLoc ? '' : (item.actualLocation || item.sysLocation || '');
+      locInput.placeholder = multiLoc ? 'Scan: ' + item.sysLocation : 'Actual location';
       itemInput.value = item.itemName || item.itemId || '';
       reasonSel.value = item.reasonCode || '';
       notesInput.value = item.notes || '';
@@ -4794,7 +4839,7 @@
     }
     function inPartRange(range, loc) {
       if (!range) return true;
-      const k = locNaturalKey(loc || '(no location)');
+      const k = locNaturalKey(firstLoc(loc) || '(no location)');
       return k >= range.fromKey && k <= range.toKey;
     }
 
@@ -4898,16 +4943,18 @@
       });
       state.items.forEach(i => {
         if (i.draftBlind || isStandaloneNoLp(i) || !i.sysLocation) return;
-        const loc = String(i.sysLocation).toUpperCase();
-        const entry = byLoc.get(loc) || { loc, lines: [] };
-        let done = !!i.counted;
-        if (!done && isRowLine(i)) {
-          const k = `${String(i.itemId || '').toUpperCase()}|${loc}`;
-          const n = noLpAt.get(k) || 0;
-          if (n > 0) { done = true; noLpAt.set(k, n - 1); }
-        }
-        entry.lines.push({ item: i, done });
-        byLoc.set(loc, entry);
+        // A line over several locations is listed at each of them.
+        locsOf(i.sysLocation).forEach(loc => {
+          const entry = byLoc.get(loc) || { loc, lines: [] };
+          let done = !!i.counted && (!i.actualLocation || !atLoc(i, i.actualLocation) || i.actualLocation === loc || locsOf(i.sysLocation).length === 1);
+          if (!done && isRowLine(i)) {
+            const k = `${String(i.itemId || '').toUpperCase()}|${loc}`;
+            const n = noLpAt.get(k) || 0;
+            if (n > 0) { done = true; noLpAt.set(k, n - 1); }
+          }
+          entry.lines.push({ item: i, done });
+          byLoc.set(loc, entry);
+        });
       });
       return byLoc;
     }
@@ -5054,7 +5101,8 @@
     function pickLocItem(id) {
       const i = state.items.find(x => x.id === id);
       if (!i) return;
-      const loc = String(i.sysLocation || state.locFirst || '').toUpperCase();
+      const here = String(state.locFirst || '').toUpperCase();
+      const loc = atLoc(i, here) ? here : (firstLoc(i.sysLocation) || here);
       document.getElementById('nolp-item-input').value = i.itemId || '';
       document.getElementById('nolp-item-scan-form')?.requestSubmit();
       document.getElementById('nolp-location-input').value = loc;
@@ -5100,6 +5148,51 @@
 
     // A pallet counted without an LP label and not linked to a listed pallet (NO-LP-…).
     function isStandaloneNoLp(i) { return String(i.lpn || '').startsWith('NO-LP'); }
+    // Counts of this task saved in the Sheet from other devices or other counters (the
+    // latest per pallet). A newer count on this device wins; nothing is sent back.
+    function applyServerCounts(counts) {
+      if (!Array.isArray(counts) || !counts.length) return 0;
+      const byLpn = new Map(state.items.map(i => [String(i.lpn || '').toUpperCase(), i]));
+      const task = getActiveTask();
+      let n = 0;
+      counts.forEach(c => {
+        const lpn = String(c.lpn || '').toUpperCase();
+        if (!lpn) return;
+        const ts = Date.parse(c.ts) || 0;
+        let item = byLpn.get(lpn);
+        if (item && item.counted && (Date.parse(item.countedAt) || 0) >= ts) return;
+        const noLp = lpn.startsWith('NO-LP') || /^\[No-LP/.test(c.notes || '');
+        if (!item) {
+          item = {
+            id: `srv_${lpn}`, lpn: c.lpn, inboundNo: '', poNo: '',
+            customerNo: c.customerNo || task?.customerNo || '', customerName: c.customerName || task?.customerName || '',
+            warehouseId: state.activeWarehouse, sysLocation: c.sysLocation || c.actualLocation || '',
+            itemId: c.itemId || '', itemName: c.itemName || c.itemId || '', barcode: c.itemId || '',
+            sysActualQty: lpn.startsWith('NO-LP') ? 0 : Number(c.sysActual) || 0, sysAllocQty: 0,
+            sysAvailQty: lpn.startsWith('NO-LP') ? 0 : Number(c.remaining) || 0
+          };
+          if (lpn.startsWith('NO-LP')) state.items.unshift(item); else state.items.push(item);
+          byLpn.set(lpn, item);
+        }
+        item.actualQty = Number(c.counted) || 0;
+        item.actualLocation = String(c.actualLocation || item.sysLocation || '').toUpperCase();
+        item.reasonCode = c.reason || '';
+        item.notes = c.notes || '';
+        item.counted = true;
+        item.countedAt = c.ts || new Date().toISOString();
+        item.countedBy = c.auditor || '';
+        if (noLp) item.isNoLp = true;
+        delete item.draftBlind;
+        n++;
+      });
+      return n;
+    }
+    // A list line can name several storage locations, separated by commas ("A01, A02"):
+    // the item is spread over them and the quantity is their total.
+    function locsOf(v) { return String(v || '').toUpperCase().split(/\s*[,，;；\n]+\s*/).map(x => x.trim()).filter(Boolean); }
+    function normLocs(v) { return locsOf(v).join(', '); }
+    function firstLoc(v) { return locsOf(v)[0] || ''; }
+    function atLoc(item, loc) { loc = String(loc || '').trim().toUpperCase(); return !!loc && locsOf(item?.sysLocation).includes(loc); }
     // Each NO-LP pallet stands in for one unscanned listed pallet of the same item: one at
     // the same location if there is one, else the next unscanned one. Returns the set of
     // unscanned pallets taken this way (same rule as the monitor).
@@ -5118,7 +5211,7 @@
       noLp.forEach(n => {
         const list = open.get(n.itemId || '') || [];
         const loc = String(n.actualLocation || '').toUpperCase();
-        const at = loc ? list.findIndex(p => String(p.sysLocation || '').toUpperCase() === loc) : -1;
+        const at = loc ? list.findIndex(p => atLoc(p, loc)) : -1;
         if (at !== -1) paired.add(list.splice(at, 1)[0]); else rest.push(n);
       });
       rest.forEach(n => { const list = open.get(n.itemId || '') || []; if (list.length) paired.add(list.shift()); });
@@ -5396,6 +5489,11 @@
       // Sync anything still queued, in this warehouse or the other one.
       GoogleSheetCloudSync.flushQueue();
       window.addEventListener('online', () => GoogleSheetCloudSync.flushQueue());
+      // Counts of the active task saved on other devices: at start, when the app comes
+      // back to the front, and every few minutes.
+      setTimeout(() => TaskService.syncCounts(true), 1500);
+      document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') TaskService.syncCounts(); });
+      setInterval(() => { if (document.visibilityState === 'visible') TaskService.syncCounts(); }, 180000);
 
       // Warehouse switching: save the current warehouse, then load the other one's own data.
       const switchWarehouse = (whId) => {
@@ -5612,7 +5710,7 @@
         }
 
         const physQty = Math.max(0, Number(document.getElementById('phys-qty-input')?.value || 0));
-        const physLoc = (document.getElementById('phys-loc-input')?.value || item.sysLocation || '').trim().toUpperCase();
+        const physLoc = (document.getElementById('phys-loc-input')?.value || firstLoc(item.sysLocation) || '').trim().toUpperCase();
         const physItemName = (document.getElementById('phys-item-input')?.value || item.itemName || '').trim();
         const reasonCode = document.getElementById('phys-reason-select')?.value || '';
         const notes = (document.getElementById('phys-notes-input')?.value || '').trim();
@@ -5627,7 +5725,7 @@
         delete item.draftBlind;
 
         const hasQtyDiff = physQty !== (item.sysActualQty || 0);
-        const relocated = Boolean(item.sysLocation) && physLoc && physLoc !== item.sysLocation;
+        const relocated = Boolean(item.sysLocation) && physLoc && !atLoc(item, physLoc);
         const scannerCard = document.getElementById('scanner-console-card');
         if (hasQtyDiff) {
           playScannerBeep(false);
