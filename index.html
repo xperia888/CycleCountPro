@@ -18,14 +18,14 @@
   </script>
   <script>
     // Startup diagnostics: show any script error on screen (no console on PDAs / Apps Script).
-    window.CCP_VERSION = '2.12.0';
+    window.CCP_VERSION = '2.12.1';
     window.CCP_NEEDS_BACKEND = '2.11.0'; // lowest Code.gs version this app needs
     window.versionLess = (a, b) => {
       const x = String(a || '0').split('.').map(Number), y = String(b || '0').split('.').map(Number);
       for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) < (y[i] || 0); }
       return false;
     };
-    window.CCP_BUILD = '2026-12-10.5';
+    window.CCP_BUILD = '2026-12-10.6';
     window.__ccpShowError = function (msg) {
       try {
         var box = document.getElementById('ccp-error-banner');
@@ -176,7 +176,7 @@
         </div>
         <div class="min-w-0 flex-1">
           <div class="flex items-center gap-1.5 flex-wrap">
-            <h1 class="font-extrabold text-xs sm:text-base tracking-tight text-white whitespace-nowrap">CycleCount<span class="text-amber-400">Pro</span> <span class="inline-flex items-center px-1.5 py-0.2 rounded text-[10px] font-mono font-extrabold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 align-middle" title="App version">v2.12.0</span></h1>
+            <h1 class="font-extrabold text-xs sm:text-base tracking-tight text-white whitespace-nowrap">CycleCount<span class="text-amber-400">Pro</span> <span class="inline-flex items-center px-1.5 py-0.2 rounded text-[10px] font-mono font-extrabold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 align-middle" title="App version">v2.12.1</span></h1>
             <select id="header-wh-select" title="Active Warehouse ID (warehouseId)" class="bg-sky-500/20 text-sky-300 font-mono text-[11px] font-extrabold px-1.5 py-0.5 rounded border border-sky-500/40 focus:outline-none min-w-0 max-w-[130px] sm:max-w-none shrink">
               <option value="ONUS-ONT">ONUS-ONT</option>
               <option value="ONUS-Chino">ONUS-Chino</option>
@@ -633,7 +633,7 @@
       </div>
     </div>
   </main>
-  <div class="text-center text-[10px] text-slate-400 py-1 no-print">CycleCount Pro v<span id="ccp-version-label">2.12.0</span> · build <span id="ccp-build-label">2026-12-10.5</span> · Sheet backend <span id="ccp-backend-label">not checked</span>
+  <div class="text-center text-[10px] text-slate-400 py-1 no-print">CycleCount Pro v<span id="ccp-version-label">2.12.1</span> · build <span id="ccp-build-label">2026-12-10.6</span> · Sheet backend <span id="ccp-backend-label">not checked</span>
     · <button id="lite-mode-btn" type="button" class="underline" title="Lite mode for old or slow devices: Auto / On / Off">Lite mode</button></div>
 
   <!-- ======================================================================= -->
@@ -4205,9 +4205,20 @@
           const byLp = new Map();
           rows.forEach(r => { const k = String(r.pallet_no || '').toUpperCase(); if (!byLp.has(k)) byLp.set(k, []); byLp.get(k).push(r); });
           let n = 0;
+          const byItem = new Map();
+          rows.forEach(r => { const k = String(r.product_code || '').toUpperCase(); if (!byItem.has(k)) byItem.set(k, r); });
           state.items.forEach(i => {
-            if (i.counted || i.draftBlind || isStandaloneNoLp(i) || String(i.sysLocation || '').toUpperCase() !== loc) return;
-            if (isRowLine(i)) return; // no LP to match; their on hand stays as listed
+            if (i.draftBlind || isStandaloneNoLp(i) || String(i.sysLocation || '').toUpperCase() !== loc) return;
+            if (i.counted || isRowLine(i)) {
+              // Counted pallets and lines without an LP keep their numbers; they only get
+              // the item's carton data (for the line count).
+              const r = byItem.get(String(i.itemId || '').toUpperCase());
+              if (r) {
+                if (Number(r.medium_in_num)) i.pcsPerCarton = Number(r.medium_in_num);
+                if (Number(r.pallet_box_num)) i.ctnPerPallet = Number(r.pallet_box_num);
+              }
+              return;
+            }
             const r = byLp.get(String(i.lpn).toUpperCase()) || [];
             this.apply(i, r, r.length > 0);
             i.liveState = 'done';
@@ -4290,21 +4301,24 @@
       const fullCtn = () => pick('sysCartons') || pick('ctnPerPallet');
       ['line-ti', 'line-hi', 'line-p-layers', 'line-p-boxes', 'line-ctn-per-pallet', 'line-pcs-per-ctn'].forEach(id => { const el = document.getElementById(id); if (el) { el.value = ''; delete el.dataset.touched; } });
       document.getElementById('line-ctn-per-pallet').value = fullCtn();
-      document.getElementById('line-pcs-per-ctn').value = pick('pcsPerCarton') || 1;
+      document.getElementById('line-pcs-per-ctn').value = pick('pcsPerCarton') || '';
       document.getElementById('line-full').value = '';
       document.getElementById('line-partial').value = '0';
       document.getElementById('line-loose').value = '0';
       document.getElementById('line-sub').textContent = `${line.loc} · ${line.itemId}`;
       openModal('line-modal');
-      renderLine('Checking WMS for this location now…');
+      const canAsk = LiveCheck.enabled();
+      renderLine(canAsk ? 'Checking WMS for this location now…'
+        : 'Not signed in to WMS, so no carton data: sign in (API), or type cartons per full pallet (or Ti and Hi) and pieces per carton.');
       document.getElementById('line-full').focus();
+      if (!canAsk) return;
       LiveCheck.checkLocation(line.loc).then(() => {
         line.lps = lineLps(line.loc, line.itemId);
         const ctn = fullCtn(), pcs = pick('pcsPerCarton');
         const c = document.getElementById('line-ctn-per-pallet'), p = document.getElementById('line-pcs-per-ctn');
         if (ctn && !c.dataset.touched) c.value = ctn;
         if (pcs && !p.dataset.touched) p.value = pcs;
-        renderLine();
+        renderLine(ctn && pcs ? '' : 'WMS has no carton data for this item here: type cartons per full pallet (or Ti and Hi) and pieces per carton.');
       });
     }
     function lineNumbers() {
@@ -4314,15 +4328,17 @@
       // Ti × Hi (boxes per layer × layers) gives the full pallet; layers + boxes the partial.
       if (ti && hi) el('line-ctn-per-pallet').value = ti * hi;
       if (ti && (el('line-p-layers').value !== '' || el('line-p-boxes').value !== '')) el('line-partial').value = v('line-p-layers') * ti + v('line-p-boxes');
-      const full = v('line-full'), partial = v('line-partial'), cpp = v('line-ctn-per-pallet'), ppc = Math.max(1, v('line-pcs-per-ctn')), loose = v('line-loose');
+      const full = v('line-full'), partial = v('line-partial'), cpp = v('line-ctn-per-pallet'), ppcIn = v('line-pcs-per-ctn'), ppc = Math.max(1, ppcIn), loose = v('line-loose');
       const cartons = full * cpp + partial;
       const pieces = cartons * ppc + loose;
       const sysPcs = line.lps.reduce((n, i) => n + (Number(i.sysActualQty) || 0), 0);
       // System cartons from WMS (actual_boxed_num) when every pallet has it.
       const haveCtn = line.lps.every(i => i.sysCartons !== null && i.sysCartons !== undefined && i.sysCartons !== '');
       const sysCtn = haveCtn ? line.lps.reduce((n, i) => n + (Number(i.sysCartons) || 0), 0) : sysPcs / ppc;
-      const known = !!(cpp && el('line-full').value !== '');
-      return { full, partial, cpp, ppc, loose, cartons, pieces, sysPcs, sysCtn, haveCtn, diff: pieces - sysPcs, ctnDiff: cartons - sysCtn, known, ti, hi };
+      // Needs full pallets, cartons per full pallet and pieces per carton (never guessed).
+      const missing = [!cpp && 'cartons per full pallet (or Ti and Hi)', !ppcIn && 'pieces per carton', el('line-full').value === '' && 'full pallets'].filter(Boolean);
+      const known = !missing.length;
+      return { full, partial, cpp, ppc, loose, cartons, pieces, sysPcs, sysCtn, haveCtn, diff: pieces - sysPcs, ctnDiff: cartons - sysCtn, known, missing, ti, hi };
     }
     function renderLine(note) {
       const n = lineNumbers();
@@ -4330,7 +4346,9 @@
       const scanned = line.lps.filter(i => i.counted && !String(i.notes || '').startsWith('[Line count')).length;
       const live = line.lps.some(i => i.liveAt) ? 'live from WMS' : 'from the list';
       const ctnTxt = Number.isInteger(n.sysCtn) ? n.sysCtn.toLocaleString() : n.sysCtn.toFixed(1);
-      sysBox.innerHTML = `System (${escapeHtml(live)}): <b>${line.lps.length} pallets</b> · <b>${ctnTxt} ctn</b> × ${n.ppc} pc${n.ppc > 1 ? 's' : ''}/ctn = <b>${n.sysPcs.toLocaleString()} pcs</b>` +
+      const ppcKnown = !!document.getElementById('line-pcs-per-ctn').value;
+      sysBox.innerHTML = `System (${escapeHtml(live)}): <b>${line.lps.length} pallets</b> · ` +
+        (ppcKnown || n.haveCtn ? `<b>${ctnTxt} ctn</b> × ${n.ppc} pc${n.ppc > 1 ? 's' : ''}/ctn = ` : '') + `<b>${n.sysPcs.toLocaleString()} pcs</b>` +
         (n.cpp ? ` · full pallet = ${n.cpp} ctn${n.ti && n.hi ? ` (Ti ${n.ti} × Hi ${n.hi})` : ''}` : ' · <span class="text-rose-600">cartons per full pallet unknown: enter it, or Ti and Hi</span>') +
         (scanned ? `<br>${scanned} pallet${scanned > 1 ? 's' : ''} already scanned one by one (kept as counted).` : '') +
         (note ? `<br><span class="text-sky-600">${escapeHtml(note)}</span>` : '');
@@ -4338,9 +4356,14 @@
       const res = document.getElementById('line-result');
       const btn = document.getElementById('line-confirm-btn');
       const recount = document.getElementById('line-recount-btn');
+      ['line-ctn-per-pallet', 'line-pcs-per-ctn'].forEach(id => {
+        const f = document.getElementById(id);
+        f.classList.toggle('border-rose-500', !f.value);
+        f.classList.toggle('border-2', !f.value);
+      });
       if (!n.known) {
         res.className = 'p-3 rounded-lg border-2 text-sm font-bold border-slate-200 dark:border-slate-700 text-slate-500';
-        res.textContent = 'Enter full pallets and the cartons on the partial pallet.';
+        res.textContent = `To confirm, enter: ${n.missing.join(', ')}.`;
         btn.disabled = true; recount.classList.add('hidden'); btn.textContent = 'Confirm line';
         return;
       }
