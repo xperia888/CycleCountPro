@@ -58,7 +58,7 @@ var TASK_TIME_COLS = ['Created At', 'Started At', 'Completed At'];
 // Bumped when the JSON API changes. Clients check it (GET ?health=1) before sending
 // actions, so an outdated deployment is reported instead of misreading requests.
 var API_VERSION = 4;
-var CODE_VERSION = '2.13.0'; // keep in step with the app's version (index.html CCP_VERSION)
+var CODE_VERSION = '2.14.0'; // keep in step with the app's version (index.html CCP_VERSION)
 
 // ---------------------------------------------------------------------------
 // Web app entry points
@@ -86,6 +86,7 @@ var POST_ACTIONS = {
   createTask: function(p) { return createTask(p); },
   startTask: function(p) { return startTask(p); },
   claimTask: function(p) { return claimTask(p); },
+  getTaskCounts: function(p) { return getTaskCounts(p); },
   releaseTask: function(p) { return releaseTask(p); },
   splitTask: function(p) { return splitTask(p); },
   setClosingSnapshot: function(p) { return setClosingSnapshot(p); },
@@ -273,8 +274,32 @@ function claimTask(params) {
     writeTaskFields_(found.sheet, found.row, updates);
     SpreadsheetApp.flush();
     clearMonitorCache_();
-    return { ok: true, task: findTask_(ss, t.taskId).task, items: readExpected_(ss, t.taskId) };
+    return { ok: true, task: findTask_(ss, t.taskId).task, items: readExpected_(ss, t.taskId), counts: taskCounts_(ss, t.taskId) };
   });
+}
+
+// The latest count of every pallet of a task, saved from any device or counter, so a
+// task continued on another device (or by another counter) shows what is already done.
+function taskCounts_(ss, taskId) {
+  var latest = {};
+  readAuditRecs_(ss).forEach(function(r) { if (r.taskId === String(taskId)) latest[r.lpn] = r; });
+  return Object.keys(latest).map(function(k) {
+    var r = latest[k];
+    return { lpn: r.lpn, itemId: r.itemId, itemName: r.itemName, sysLocation: r.sysLocation, actualLocation: r.actualLocation,
+      sysActual: r.sysActual, remaining: r.remaining, counted: r.counted, reason: r.reason, notes: r.notes,
+      auditor: r.auditor, ts: r.ts, customerNo: r.customerNo, customerName: r.customerName, qtySource: r.qtySource };
+  });
+}
+function getTaskCounts(params) {
+  params = params || {};
+  try {
+    var ss = getSpreadsheet_();
+    var found = findTask_(ss, params.taskId);
+    if (!found) throw new Error('Task ' + params.taskId + ' not found.');
+    return { ok: true, taskId: found.task.taskId, counts: taskCounts_(ss, found.task.taskId) };
+  } catch (err) {
+    return { ok: false, error: errorMessage_(err) };
+  }
 }
 
 // The counter who picked a task puts it back in the pool.
@@ -322,7 +347,7 @@ function replaceExpectedMany_(ss, entries, dropTaskIds, tabName) {
     var t = e.task;
     counts.push(e.items.length);
     e.items.forEach(function(i) {
-      fresh.push([t.taskId, t.warehouseId, i.lpn || '', i.itemId || '', i.itemName || '', i.sysLocation || '',
+      fresh.push([t.taskId, t.warehouseId, i.lpn || '', i.itemId || '', i.itemName || '', normLocs_(i.sysLocation),
         Number(i.sysActualQty || 0), i.customerNo || t.customerNo, now,
         Number(i.sysAllocQty || 0), i.sysAvailQty === null || i.sysAvailQty === undefined || i.sysAvailQty === '' ? '' : Number(i.sysAvailQty),
         i.customerName || t.customerName || '', i.inboundNo || '', i.poNo || '']);
@@ -410,6 +435,13 @@ function taskHasCounts_(ss, taskId) {
   return false;
 }
 
+// A list line can name several storage locations separated by commas ("A01, A02"):
+// the item is spread over them and the quantity is their total.
+function locList_(v) {
+  return String(v || '').toUpperCase().split(/\s*[,\uFF0C;\uFF1B\n]+\s*/).map(function(x) { return x.trim(); }).filter(Boolean);
+}
+function normLocs_(v) { return locList_(v).join(', '); }
+
 // Natural order for locations: A2 before A10.
 function locKey_(loc) {
   return String(loc || '').toUpperCase().replace(/\d+/g, function(d) { return ('0000000000' + d).slice(-10); });
@@ -420,7 +452,7 @@ function locKey_(loc) {
 function splitByLocation_(items, parts) {
   var byLoc = {};
   items.forEach(function(i) {
-    var loc = String(i.sysLocation || '').trim() || '(no location)';
+    var loc = locList_(i.sysLocation)[0] || '(no location)';
     (byLoc[loc] = byLoc[loc] || []).push(i);
   });
   var locs = Object.keys(byLoc).sort(function(a, b) { return locKey_(a) < locKey_(b) ? -1 : locKey_(a) > locKey_(b) ? 1 : 0; });
@@ -649,7 +681,8 @@ function buildMonitorData_(ss) {
   Object.keys(latest).forEach(function(k) {
     var rec = latest[k];
     var t = taskById[rec.taskId];
-    var locMismatch = rec.actualLocation && rec.sysLocation && rec.actualLocation !== rec.sysLocation;
+    var locMismatch = rec.actualLocation && rec.sysLocation && rec.actualLocation !== rec.sysLocation &&
+      locList_(rec.sysLocation).indexOf(String(rec.actualLocation).toUpperCase()) === -1;
     // A NO-LP-… pallet has no system qty of its own (it stands in for a listed pallet whose
     // label is missing), so its count is not a +variance.
     var standaloneNoLp = rec.lpn.indexOf('NO-LP') === 0;
@@ -897,6 +930,8 @@ function snapshotCompare_(openRows, closeRows, latestByLpn, taskId, childLatest)
   var close = snapshotQty_(closeRows, taskId);
   if (!close.at) return null;
   var open = snapshotQty_(openRows, taskId);
+  // A line over several locations: a count at one of them belongs to that line.
+  var alias = snapshotAlias_(openRows.concat(closeRows), taskId);
   // Where each listed pallet is (counts are keyed by the list's location).
   var listLoc = {};
   openRows.forEach(function(r) {
@@ -910,6 +945,7 @@ function snapshotCompare_(openRows, closeRows, latestByLpn, taskId, childLatest)
       var rec = byLpn[lpn];
       var loc = listLoc[lpn] || String(rec.actualLocation || rec.sysLocation || '').toUpperCase();
       var k = String(rec.itemId || '').toUpperCase() + '|' + loc;
+      k = alias[k] || k;
       out[k] = (out[k] || 0) + (Number(rec.counted) || 0);
     });
     return out;
@@ -938,7 +974,20 @@ function snapshotCompare_(openRows, closeRows, latestByLpn, taskId, childLatest)
     if (re && st !== 'same') s.recounted++;
     byKey[k] = { open: o, close: c, counted: n === undefined ? null : n, status: st, recounted: re };
   });
-  return { byKey: byKey, summary: s, listLoc: listLoc };
+  return { byKey: byKey, summary: s, listLoc: listLoc, alias: alias };
+}
+
+// ITEM|ONE-LOCATION -> ITEM|"A01, A02" for list lines over several locations.
+function snapshotAlias_(rows, taskId) {
+  var alias = {};
+  rows.forEach(function(r) {
+    if (String(r[0]) !== String(taskId)) return;
+    var locs = locList_(r[5]);
+    if (locs.length < 2) return;
+    var item = String(r[3] || '').toUpperCase(), full = item + '|' + String(r[5] || '').toUpperCase();
+    locs.forEach(function(l) { if (!alias[item + '|' + l]) alias[item + '|' + l] = full; });
+  });
+  return alias;
 }
 
 function snapshotCompareForTask_(ss, taskId) {
@@ -981,11 +1030,12 @@ function monitorCreateRecountTask(params) {
     var closeRows = readClosingRows_(ss).filter(function(r) { return String(r[0]) === t.taskId; });
     var listLoc = {};
     openRows.forEach(function(r) { if (r[2]) listLoc[String(r[2]).toUpperCase()] = String(r[5] || '').toUpperCase(); });
+    var alias = snapshotAlias_(openRows.concat(closeRows), t.taskId);
     var keys = {}, wantLp = {};
     Object.keys(lpns).forEach(function(lpn) {
       var rec = recs[lpn];
       var loc = listLoc[lpn] || (rec ? String(rec.actualLocation || rec.sysLocation || '').toUpperCase() : '');
-      if (rec) keys[String(rec.itemId || '').toUpperCase() + '|' + loc] = true;
+      if (rec) { var rk = String(rec.itemId || '').toUpperCase() + '|' + loc; keys[alias[rk] || rk] = true; }
       wantLp[lpn] = true;
     });
     var keyOf = function(r) { return String(r[3] || '').toUpperCase() + '|' + String(r[5] || '').toUpperCase(); };
@@ -1136,7 +1186,8 @@ function getRecords(params) {
         records.forEach(function(r) {
           if (r.taskId !== t.taskId) return;
           var loc = cmp.listLoc[r.lpn] || String(r.actualLocation || r.sysLocation || '').toUpperCase();
-          var k = cmp.byKey[String(r.itemId || '').toUpperCase() + '|' + loc];
+          var rk = String(r.itemId || '').toUpperCase() + '|' + loc;
+          var k = cmp.byKey[cmp.alias[rk] || rk];
           if (!k || k.status === 'same') return;
           r.snapshot = k;
           if (k.recounted) {
@@ -1334,7 +1385,7 @@ function summarizeCountGroup_(g, withItems) {
     it.lpW += w; if (c) it.lpDoneW += w;
     if (c) {
       it.countedPallets++; it.countedQty += c.counted; it.countedRem += b.rem;
-      if (c.actualLocation && b.loc && String(c.actualLocation).toUpperCase() !== String(b.loc).toUpperCase()) it.locMismatch++;
+      if (c.actualLocation && b.loc && locList_(b.loc).indexOf(String(c.actualLocation).toUpperCase()) === -1) it.locMismatch++;
     } else {
       it.uncountedRem += b.rem;
       it.unscanned.push({ lpn: lpn, loc: b.loc, rem: b.rem });
